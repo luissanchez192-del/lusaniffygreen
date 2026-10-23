@@ -24,6 +24,8 @@ jobs:
           gradle-version: 8.4
 
       - name: Build debug APK
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: gradle assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
