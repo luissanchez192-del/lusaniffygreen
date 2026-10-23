@@ -7,13 +7,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -29,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -37,102 +49,281 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
+import java.util.Calendar
 
 private val Green = Color(0xFF1DB954)
 private val Background = Color(0xFF121212)
+private val Surface1 = Color(0xFF181818)
+private val Surface2 = Color(0xFF282828)
+
+private data class Category(val label: String, val query: String, val color: Color)
+
+private val categories = listOf(
+    Category("Pop", "pop hits", Color(0xFFE13300)),
+    Category("Rock", "rock clásico", Color(0xFF8D67AB)),
+    Category("Reggaetón", "reggaetón", Color(0xFFE8115B)),
+    Category("Regional mexicano", "regional mexicano", Color(0xFF1E3264)),
+    Category("Cumbia", "cumbia", Color(0xFFBA5D07)),
+    Category("Electrónica", "música electrónica", Color(0xFF477D95)),
+    Category("Hip hop", "hip hop", Color(0xFF7358FF)),
+    Category("Lo-fi", "lofi para concentrarte", Color(0xFF509BF5)),
+    Category("Baladas", "baladas románticas", Color(0xFFAF2896)),
+    Category("Entrenar", "música para entrenar", Color(0xFF148A08))
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Green,
+                    background = Background,
+                    surface = Surface1,
+                    onBackground = Color.White,
+                    onSurface = Color.White
+                )
+            ) {
                 LusanifyApp()
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LusanifyApp(vm: MusicViewModel = viewModel()) {
     var tab by remember { mutableIntStateOf(0) }
+    val pickCategory: (String) -> Unit = { query ->
+        vm.query = query
+        vm.search()
+        tab = 1
+    }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Lusanify Green", fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Green)
-            )
-        },
+        containerColor = Background,
         bottomBar = {
-            vm.current?.let { song ->
-                PlayerBar(vm = vm, song = song)
+            Column {
+                vm.current?.let { PlayerDock(vm, it) }
+                BottomNav(selected = tab, onSelect = { tab = it })
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize().background(Background)) {
-            TabRow(selectedTabIndex = tab, containerColor = Background, contentColor = Green) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Buscar") })
-                Tab(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    text = { Text("Favoritos (${vm.favorites.size})") }
-                )
+        Box(modifier = Modifier.padding(padding).fillMaxSize().background(Background)) {
+            when (tab) {
+                0 -> HomeScreen(vm, pickCategory)
+                1 -> SearchScreen(vm, pickCategory)
+                else -> LibraryScreen(vm)
             }
-            if (tab == 0) SearchTab(vm) else FavoritesTab(vm)
         }
     }
 }
 
 @Composable
-private fun SearchTab(vm: MusicViewModel) {
-    val focus = LocalFocusManager.current
-    OutlinedTextField(
-        value = vm.query,
-        onValueChange = { vm.query = it },
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        placeholder = { Text("Buscar canciones, artistas...") },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        singleLine = true,
-        shape = RoundedCornerShape(24.dp),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = {
-            vm.search()
-            focus.clearFocus()
-        }),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White
-        )
+private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
+    val colors = NavigationBarItemDefaults.colors(
+        selectedIconColor = Color.White,
+        selectedTextColor = Color.White,
+        indicatorColor = Surface2,
+        unselectedIconColor = Color.Gray,
+        unselectedTextColor = Color.Gray
     )
-    when {
-        vm.loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Green)
-        }
-        vm.error != null -> Text(
-            vm.error.orEmpty(),
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 16.dp)
+    NavigationBar(containerColor = Color.Black) {
+        NavigationBarItem(
+            selected = selected == 0,
+            onClick = { onSelect(0) },
+            icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+            label = { Text("Inicio") },
+            colors = colors
         )
-        vm.results.isEmpty() -> Text(
-            "Escribe lo que quieras escuchar y presiona buscar.",
-            color = Color.Gray,
-            modifier = Modifier.padding(horizontal = 16.dp)
+        NavigationBarItem(
+            selected = selected == 1,
+            onClick = { onSelect(1) },
+            icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            label = { Text("Buscar") },
+            colors = colors
         )
-        else -> SongList(vm, vm.results)
+        NavigationBarItem(
+            selected = selected == 2,
+            onClick = { onSelect(2) },
+            icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
+            label = { Text("Tu biblioteca") },
+            colors = colors
+        )
+    }
+}
+
+private fun greeting(): String {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    return when {
+        hour < 12 -> "Buenos días"
+        hour < 19 -> "Buenas tardes"
+        else -> "Buenas noches"
     }
 }
 
 @Composable
-private fun FavoritesTab(vm: MusicViewModel) {
-    if (vm.favorites.isEmpty()) {
-        Text(
-            "Aún no tienes favoritos. Toca el corazón en cualquier canción.",
-            color = Color.Gray,
-            modifier = Modifier.padding(16.dp)
+private fun ScreenTitle(text: String) {
+    Text(
+        text,
+        color = Color.White,
+        fontSize = 26.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+private fun HomeScreen(vm: MusicViewModel, onPick: (String) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(greeting(), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+        if (vm.favorites.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Tus favoritos") }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    itemsIndexed(vm.favorites, key = { _, song -> song.youtubeId }) { position, song ->
+                        Column(
+                            modifier = Modifier
+                                .width(130.dp)
+                                .clickable { vm.play(vm.favorites, position) }
+                        ) {
+                            AsyncImage(
+                                model = song.thumbnail,
+                                contentDescription = null,
+                                modifier = Modifier.size(130.dp).clip(RoundedCornerShape(8.dp))
+                            )
+                            Text(
+                                song.title,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Explora por género") }
+        items(categories) { category ->
+            CategoryCard(category) { onPick(category.query) }
+        }
+    }
+}
+
+@Composable
+private fun CategoryCard(category: Category, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(96.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(category.color)
+            .clickable(onClick = onClick)
+            .padding(12.dp)
+    ) {
+        Text(category.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenTitle("Buscar")
+        OutlinedTextField(
+            value = vm.query,
+            onValueChange = { vm.query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = { Text("¿Qué quieres escuchar?") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (vm.query.isNotEmpty()) {
+                    IconButton(onClick = { vm.clearSearch() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Borrar")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(8.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                vm.search()
+                focus.clearFocus()
+            }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                focusedTextColor = Color.Black,
+                unfocusedTextColor = Color.Black,
+                cursorColor = Color.Black,
+                focusedBorderColor = Green,
+                unfocusedBorderColor = Color.Transparent,
+                focusedPlaceholderColor = Color.DarkGray,
+                unfocusedPlaceholderColor = Color.DarkGray,
+                focusedLeadingIconColor = Color.Black,
+                unfocusedLeadingIconColor = Color.Black,
+                focusedTrailingIconColor = Color.Black,
+                unfocusedTrailingIconColor = Color.Black
+            )
         )
-    } else {
-        SongList(vm, vm.favorites)
+        Spacer(modifier = Modifier.height(8.dp))
+        when {
+            vm.loading -> Box(
+                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) { CircularProgressIndicator(color = Green) }
+
+            vm.error != null -> Text(
+                vm.error.orEmpty(),
+                color = Color.White,
+                modifier = Modifier.padding(16.dp)
+            )
+
+            vm.results.isNotEmpty() -> SongList(vm, vm.results)
+
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Explorar todo") }
+                items(categories) { category ->
+                    CategoryCard(category) { onPick(category.query) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(vm: MusicViewModel) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenTitle("Tu biblioteca")
+        if (vm.favorites.isEmpty()) {
+            Text(
+                "Aún no tienes canciones guardadas. Toca el corazón en cualquier canción.",
+                color = Color.Gray,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        } else {
+            SongList(vm, vm.favorites)
+        }
     }
 }
 
@@ -140,24 +331,25 @@ private fun FavoritesTab(vm: MusicViewModel) {
 private fun SongList(vm: MusicViewModel, songs: List<Song>) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         itemsIndexed(songs, key = { _, song -> song.youtubeId }) { position, song ->
+            val isCurrent = vm.current?.youtubeId == song.youtubeId
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { vm.play(songs, position) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AsyncImage(
                     model = song.thumbnail,
                     contentDescription = null,
-                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         song.title,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
+                        color = if (isCurrent) Green else Color.White,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -181,77 +373,163 @@ private fun FavoriteButton(vm: MusicViewModel, song: Song) {
     }
 }
 
-@Composable
-private fun PlayerBar(vm: MusicViewModel, song: Song) {
-    Column(modifier = Modifier.fillMaxWidth().background(Color.Black).padding(8.dp)) {
-        YouTubePlayerComposable(youtubeId = song.youtubeId, onEnded = { vm.next() })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = "Anterior", tint = Color.White)
-            }
-            Text(
-                song.title,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            FavoriteButton(vm, song)
-            IconButton(onClick = { vm.next() }, enabled = vm.hasNext) {
-                Icon(Icons.Filled.SkipNext, contentDescription = "Siguiente", tint = Color.White)
-            }
-        }
-    }
+private fun formatTime(seconds: Float): String {
+    val total = seconds.toInt()
+    return "%d:%02d".format(total / 60, total % 60)
 }
 
 @Composable
-fun YouTubePlayerComposable(youtubeId: String, onEnded: () -> Unit) {
+private fun PlayerDock(vm: MusicViewModel, song: Song) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    key(youtubeId) {
-        var playerError by remember { mutableStateOf<String?>(null) }
-        Column {
-            AndroidView(
-                factory = { ctx ->
-                    YouTubePlayerView(ctx).apply {
-                        // YouTube exige un origen para incrustar; usamos el paquete de la app.
-                        enableAutomaticInitialization = false
-                        lifecycleOwner.lifecycle.addObserver(this)
-                        val options = IFramePlayerOptions.Builder()
-                            .controls(1)
-                            .origin("https://com.lusanify.music")
-                            .build()
-                        initialize(object : AbstractYouTubePlayerListener() {
-                            override fun onReady(youTubePlayer: YouTubePlayer) {
-                                youTubePlayer.loadVideo(youtubeId, 0f)
-                            }
+    var player by remember { mutableStateOf<YouTubePlayer?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableFloatStateOf(0f) }
+    var duration by remember { mutableFloatStateOf(0f) }
+    var seeking by remember { mutableStateOf(false) }
+    var playerError by remember { mutableStateOf<String?>(null) }
+    val onEnded by rememberUpdatedState({ vm.next() })
 
-                            override fun onError(
-                                youTubePlayer: YouTubePlayer,
-                                error: PlayerConstants.PlayerError
-                            ) {
-                                playerError = error.name
-                            }
+    // Un solo reproductor para toda la sesión: al cambiar de canción solo se carga otro video.
+    LaunchedEffect(song.youtubeId, player) {
+        playerError = null
+        position = 0f
+        duration = 0f
+        player?.loadVideo(song.youtubeId, 0f)
+    }
 
-                            override fun onStateChange(
-                                youTubePlayer: YouTubePlayer,
-                                state: PlayerConstants.PlayerState
-                            ) {
-                                if (state == PlayerConstants.PlayerState.ENDED) onEnded()
-                            }
-                        }, true, options)
-                    }
-                },
-                onRelease = {
-                    lifecycleOwner.lifecycle.removeObserver(it)
-                    it.release()
-                },
-                modifier = Modifier.fillMaxWidth().height(200.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Surface1)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                YouTubePlayerView(ctx).apply {
+                    // YouTube exige un origen para incrustar; usamos el paquete de la app.
+                    enableAutomaticInitialization = false
+                    lifecycleOwner.lifecycle.addObserver(this)
+                    val options = IFramePlayerOptions.Builder()
+                        .controls(0)
+                        .origin("https://com.lusanify.music")
+                        .build()
+                    initialize(object : AbstractYouTubePlayerListener() {
+                        override fun onReady(youTubePlayer: YouTubePlayer) {
+                            player = youTubePlayer
+                        }
+
+                        override fun onError(
+                            youTubePlayer: YouTubePlayer,
+                            error: PlayerConstants.PlayerError
+                        ) {
+                            playerError = error.name
+                        }
+
+                        override fun onStateChange(
+                            youTubePlayer: YouTubePlayer,
+                            state: PlayerConstants.PlayerState
+                        ) {
+                            playing = state == PlayerConstants.PlayerState.PLAYING
+                            if (state == PlayerConstants.PlayerState.ENDED) onEnded()
+                        }
+
+                        override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
+                            if (!seeking) position = second
+                        }
+
+                        override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration2: Float) {
+                            duration = duration2
+                        }
+                    }, true, options)
+                }
+            },
+            onRelease = {
+                lifecycleOwner.lifecycle.removeObserver(it)
+                it.release()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(200.dp)
+                .clip(RoundedCornerShape(12.dp))
+        )
+
+        playerError?.let {
+            Text(
+                "No se pudo reproducir ($it). Prueba otra canción.",
+                color = Color.White,
+                modifier = Modifier.padding(top = 4.dp)
             )
-            playerError?.let {
+        }
+
+        Row(modifier = Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "No se pudo reproducir ($it). Prueba otra canción.",
+                    song.title,
                     color = Color.White,
-                    modifier = Modifier.padding(top = 4.dp)
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FavoriteButton(vm, song)
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(formatTime(position), color = Color.Gray, fontSize = 12.sp)
+            Slider(
+                value = position.coerceIn(0f, maxOf(duration, 1f)),
+                onValueChange = {
+                    seeking = true
+                    position = it
+                },
+                onValueChangeFinished = {
+                    player?.seekTo(position)
+                    seeking = false
+                },
+                valueRange = 0f..maxOf(duration, 1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Surface2
+                ),
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+            )
+            Text(formatTime(duration), color = Color.Gray, fontSize = 12.sp)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
+                Icon(
+                    Icons.Filled.SkipPrevious,
+                    contentDescription = "Anterior",
+                    tint = if (vm.hasPrevious) Color.White else Color.DarkGray,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            IconButton(
+                onClick = { player?.let { if (playing) it.pause() else it.play() } },
+                modifier = Modifier.size(56.dp).background(Color.White, CircleShape)
+            ) {
+                Icon(
+                    imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (playing) "Pausar" else "Reproducir",
+                    tint = Color.Black,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            IconButton(onClick = { vm.next() }, enabled = vm.hasNext) {
+                Icon(
+                    Icons.Filled.SkipNext,
+                    contentDescription = "Siguiente",
+                    tint = if (vm.hasNext) Color.White else Color.DarkGray,
+                    modifier = Modifier.size(32.dp)
                 )
             }
         }

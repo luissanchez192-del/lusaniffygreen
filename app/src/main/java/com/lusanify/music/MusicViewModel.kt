@@ -66,6 +66,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun clearSearch() {
+        query = ""
+        results = emptyList()
+        error = null
+    }
+
     fun play(list: List<Song>, position: Int) {
         queue = list
         index = position
