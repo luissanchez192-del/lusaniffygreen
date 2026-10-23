@@ -35,6 +35,7 @@ import coil.compose.AsyncImage
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 
 private val Green = Color(0xFF1DB954)
@@ -207,29 +208,52 @@ private fun PlayerBar(vm: MusicViewModel, song: Song) {
 fun YouTubePlayerComposable(youtubeId: String, onEnded: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     key(youtubeId) {
-        AndroidView(
-            factory = { ctx ->
-                YouTubePlayerView(ctx).apply {
-                    lifecycleOwner.lifecycle.addObserver(this)
-                    addYouTubePlayerListener(object : AbstractYouTubePlayerListener() {
-                        override fun onReady(youTubePlayer: YouTubePlayer) {
-                            youTubePlayer.loadVideo(youtubeId, 0f)
-                        }
+        var playerError by remember { mutableStateOf<String?>(null) }
+        Column {
+            AndroidView(
+                factory = { ctx ->
+                    YouTubePlayerView(ctx).apply {
+                        // YouTube exige un origen para incrustar; usamos el paquete de la app.
+                        enableAutomaticInitialization = false
+                        lifecycleOwner.lifecycle.addObserver(this)
+                        val options = IFramePlayerOptions.Builder()
+                            .controls(1)
+                            .origin("https://com.lusanify.music")
+                            .build()
+                        initialize(object : AbstractYouTubePlayerListener() {
+                            override fun onReady(youTubePlayer: YouTubePlayer) {
+                                youTubePlayer.loadVideo(youtubeId, 0f)
+                            }
 
-                        override fun onStateChange(
-                            youTubePlayer: YouTubePlayer,
-                            state: PlayerConstants.PlayerState
-                        ) {
-                            if (state == PlayerConstants.PlayerState.ENDED) onEnded()
-                        }
-                    })
-                }
-            },
-            onRelease = {
-                lifecycleOwner.lifecycle.removeObserver(it)
-                it.release()
-            },
-            modifier = Modifier.fillMaxWidth().height(200.dp)
-        )
+                            override fun onError(
+                                youTubePlayer: YouTubePlayer,
+                                error: PlayerConstants.PlayerError
+                            ) {
+                                playerError = error.name
+                            }
+
+                            override fun onStateChange(
+                                youTubePlayer: YouTubePlayer,
+                                state: PlayerConstants.PlayerState
+                            ) {
+                                if (state == PlayerConstants.PlayerState.ENDED) onEnded()
+                            }
+                        }, true, options)
+                    }
+                },
+                onRelease = {
+                    lifecycleOwner.lifecycle.removeObserver(it)
+                    it.release()
+                },
+                modifier = Modifier.fillMaxWidth().height(200.dp)
+            )
+            playerError?.let {
+                Text(
+                    "No se pudo reproducir ($it). Prueba otra canción.",
+                    color = Color.White,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
     }
 }
