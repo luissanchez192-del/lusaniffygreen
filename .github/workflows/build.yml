@@ -35,6 +35,7 @@ jobs:
         if: failure()
         run: |
           grep -E "^e: |What went wrong|Execution failed|Could not |Unresolved|error:" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -E "Dependency '|requires libraries|compileSdk|minCompileSdk|Android Gradle plugin|minSdk" build.log | sort -u | head -30 | while IFS= read -r line; do echo "::error::$line"; done
 
       - uses: actions/upload-artifact@v4
         with:
