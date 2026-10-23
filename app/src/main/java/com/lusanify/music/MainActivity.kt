@@ -1,5 +1,6 @@
 package com.lusanify.music
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.google.android.gms.ads.MobileAds
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
@@ -77,6 +80,7 @@ private val categories = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MobileAds.initialize(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -106,6 +110,15 @@ fun LusanifyApp(vm: MusicViewModel = viewModel()) {
 @Composable
 private fun MainScaffold(vm: MusicViewModel) {
     var tab by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) { InterstitialManager.load(context) }
+    LaunchedEffect(vm.current?.youtubeId) {
+        if (vm.current != null) {
+            (context as? Activity)?.let { InterstitialManager.onSongStarted(it) }
+        }
+    }
+
     val pickCategory: (String) -> Unit = { query ->
         vm.query = query
         vm.search()
@@ -116,6 +129,8 @@ private fun MainScaffold(vm: MusicViewModel) {
         containerColor = Background,
         bottomBar = {
             Column {
+                // El banner solo aparece cuando no hay reproductor abierto, para no quitar espacio.
+                if (vm.current == null) BannerAd()
                 vm.current?.let { PlayerDock(vm, it) }
                 BottomNav(selected = tab, onSelect = { tab = it })
             }
