@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,9 +7,9 @@ plugins {
 
 // La clave de YouTube se lee del entorno (GitHub Actions) o de local.properties (Android Studio).
 // Nunca se escribe en el código.
-val youtubeApiKey: String = System.getenv("YOUTUBE_API_KEY")
-    ?: rootProject.file("local.properties").takeIf { it.exists() }?.let { file ->
-        java.util.Properties().apply { file.inputStream().use { load(it) } }
+val youtubeApiKey: String = System.getenv("YOUTUBE_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: rootProject.file("local.properties").takeIf { it.exists() }?.let { propsFile ->
+        Properties().apply { propsFile.inputStream().use { load(it) } }
             .getProperty("YOUTUBE_API_KEY")
     }
     ?: ""
