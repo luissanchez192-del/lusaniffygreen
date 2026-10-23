@@ -13,11 +13,29 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
 
+data class Session(
+    val accessToken: String,
+    val refreshToken: String,
+    val userId: String,
+    val email: String
+)
+
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("lusanify", Context.MODE_PRIVATE)
     private val gson = Gson()
 
+    // ---------- Sesión ----------
+    var session by mutableStateOf(loadSession())
+        private set
+    var authLoading by mutableStateOf(false)
+        private set
+    var authError by mutableStateOf<String?>(null)
+        private set
+    var authInfo by mutableStateOf<String?>(null)
+        private set
+
+    // ---------- Búsqueda ----------
     var query by mutableStateOf("")
     var results by mutableStateOf<List<Song>>(emptyList())
         private set
@@ -26,9 +44,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var error by mutableStateOf<String?>(null)
         private set
 
+    // ---------- Favoritos y cola ----------
     var favorites by mutableStateOf(loadFavorites())
         private set
-
     var queue by mutableStateOf<List<Song>>(emptyList())
         private set
     var index by mutableStateOf(-1)
@@ -37,6 +55,132 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     val current: Song? get() = queue.getOrNull(index)
     val hasNext: Boolean get() = index in 0 until queue.lastIndex
     val hasPrevious: Boolean get() = index > 0
+
+    init {
+        if (session != null) refreshSession()
+    }
+
+    // =====================  Autenticación  =====================
+
+    fun authenticate(email: String, password: String, register: Boolean) {
+        val mail = email.trim()
+        if (mail.isEmpty() || password.isEmpty()) {
+            authError = "Escribe tu correo y tu contraseña."
+            return
+        }
+        viewModelScope.launch {
+            authLoading = true
+            authError = null
+            authInfo = null
+            try {
+                val request = AuthRequest(mail, password)
+                val response = if (register) {
+                    SupabaseClient.api.signUp(request)
+                } else {
+                    SupabaseClient.api.signIn(request)
+                }
+                if (response.accessToken != null && response.refreshToken != null && response.user?.id != null) {
+                    startSession(response)
+                } else {
+                    authInfo = "Te enviamos un correo para confirmar tu cuenta. Confírmalo y vuelve a entrar."
+                }
+            } catch (e: HttpException) {
+                authError = authMessage(e)
+            } catch (e: IOException) {
+                authError = "Sin conexión a internet."
+            } finally {
+                authLoading = false
+            }
+        }
+    }
+
+    fun signOut() {
+        session = null
+        prefs.edit()
+            .remove(KEY_ACCESS).remove(KEY_REFRESH).remove(KEY_USER_ID).remove(KEY_EMAIL)
+            .apply()
+        favorites = emptyList()
+        queue = emptyList()
+        index = -1
+        results = emptyList()
+        query = ""
+        error = null
+    }
+
+    private fun startSession(response: AuthResponse) {
+        saveSession(response)
+        favorites = loadFavorites()
+        syncFavorites()
+    }
+
+    private fun refreshSession() {
+        val current = session ?: return
+        viewModelScope.launch {
+            try {
+                val response = SupabaseClient.api.refresh(RefreshRequest(current.refreshToken))
+                saveSession(response)
+                syncFavorites()
+            } catch (e: HttpException) {
+                // El refresh token ya no sirve: hay que volver a entrar.
+                if (e.code() == 400 || e.code() == 401) signOut()
+            } catch (e: IOException) {
+                // Sin internet: se conserva la sesión guardada.
+            }
+        }
+    }
+
+    private fun saveSession(response: AuthResponse) {
+        val access = response.accessToken ?: return
+        val refresh = response.refreshToken ?: return
+        val userId = response.user?.id ?: session?.userId ?: return
+        val email = response.user?.email ?: session?.email.orEmpty()
+        session = Session(access, refresh, userId, email)
+        prefs.edit()
+            .putString(KEY_ACCESS, access)
+            .putString(KEY_REFRESH, refresh)
+            .putString(KEY_USER_ID, userId)
+            .putString(KEY_EMAIL, email)
+            .apply()
+    }
+
+    private fun loadSession(): Session? {
+        val access = prefs.getString(KEY_ACCESS, null) ?: return null
+        val refresh = prefs.getString(KEY_REFRESH, null) ?: return null
+        val userId = prefs.getString(KEY_USER_ID, null) ?: return null
+        return Session(access, refresh, userId, prefs.getString(KEY_EMAIL, "").orEmpty())
+    }
+
+    // Ejecuta una llamada con el token; si caducó (401) lo renueva y reintenta una vez.
+    private suspend fun <T> withToken(block: suspend (String) -> T): T? {
+        val s = session ?: return null
+        return try {
+            block(s.accessToken)
+        } catch (e: HttpException) {
+            if (e.code() != 401) throw e
+            val response = SupabaseClient.api.refresh(RefreshRequest(s.refreshToken))
+            saveSession(response)
+            block(session?.accessToken ?: return null)
+        }
+    }
+
+    private fun authMessage(e: HttpException): String {
+        val body = try {
+            e.response()?.errorBody()?.string().orEmpty().lowercase()
+        } catch (x: Exception) {
+            ""
+        }
+        return when {
+            "invalid login" in body -> "Correo o contraseña incorrectos."
+            "already registered" in body || "user_already_exists" in body -> "Ese correo ya tiene una cuenta."
+            "weak_password" in body || "at least" in body -> "La contraseña debe tener al menos 6 caracteres."
+            "not confirmed" in body -> "Confirma tu correo antes de entrar."
+            "rate limit" in body -> "Demasiados intentos. Espera unos minutos."
+            "email" in body && "invalid" in body -> "El correo no es válido."
+            else -> "No se pudo completar la operación (${e.code()})."
+        }
+    }
+
+    // =====================  Búsqueda  =====================
 
     fun search() {
         val q = query.trim()
@@ -72,6 +216,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         error = null
     }
 
+    // =====================  Reproducción  =====================
+
     fun play(list: List<Song>, position: Int) {
         queue = list
         index = position
@@ -85,25 +231,69 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (hasPrevious) index -= 1
     }
 
+    fun closePlayer() {
+        queue = emptyList()
+        index = -1
+    }
+
+    // =====================  Favoritos  =====================
+
     fun isFavorite(song: Song) = favorites.any { it.youtubeId == song.youtubeId }
 
     fun toggleFavorite(song: Song) {
-        favorites = if (isFavorite(song)) {
-            favorites.filterNot { it.youtubeId == song.youtubeId }
-        } else {
+        val adding = !isFavorite(song)
+        favorites = if (adding) {
             favorites + song
+        } else {
+            favorites.filterNot { it.youtubeId == song.youtubeId }
         }
-        prefs.edit().putString(FAVORITES_KEY, gson.toJson(favorites)).apply()
+        cacheFavorites()
+        viewModelScope.launch {
+            try {
+                withToken { token ->
+                    if (adding) {
+                        SupabaseClient.api.addFavorite(
+                            "Bearer $token",
+                            FavoriteRow(song.youtubeId, song.title, song.artist, song.thumbnail)
+                        )
+                    } else {
+                        SupabaseClient.api.removeFavorite("Bearer $token", "eq.${song.youtubeId}")
+                    }
+                }
+            } catch (e: Exception) {
+                // Queda guardado en el celular y se vuelve a sincronizar al abrir la app.
+            }
+        }
+    }
+
+    private fun syncFavorites() {
+        viewModelScope.launch {
+            try {
+                val rows = withToken { token -> SupabaseClient.api.favorites("Bearer $token") } ?: return@launch
+                favorites = rows.map { Song(it.youtubeId, it.title, it.artist, it.thumbnail) }
+                cacheFavorites()
+            } catch (e: Exception) {
+                // Sin conexión: se muestran los favoritos guardados en el celular.
+            }
+        }
+    }
+
+    private fun cacheFavorites() {
+        val userId = session?.userId ?: return
+        prefs.edit().putString(favoritesKey(userId), gson.toJson(favorites)).apply()
     }
 
     private fun loadFavorites(): List<Song> {
-        val json = prefs.getString(FAVORITES_KEY, null) ?: return emptyList()
+        val userId = session?.userId ?: return emptyList()
+        val json = prefs.getString(favoritesKey(userId), null) ?: return emptyList()
         return try {
             gson.fromJson(json, Array<Song>::class.java).toList()
         } catch (e: Exception) {
             emptyList()
         }
     }
+
+    private fun favoritesKey(userId: String) = "favorites_$userId"
 
     private fun SearchItem.toSong(): Song? {
         val videoId = id?.videoId ?: return null
@@ -121,6 +311,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         HtmlCompat.fromHtml(text, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
 
     private companion object {
-        const val FAVORITES_KEY = "favorites"
+        const val KEY_ACCESS = "s_access"
+        const val KEY_REFRESH = "s_refresh"
+        const val KEY_USER_ID = "s_uid"
+        const val KEY_EMAIL = "s_email"
     }
 }

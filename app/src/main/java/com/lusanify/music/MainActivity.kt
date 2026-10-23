@@ -33,11 +33,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +95,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun LusanifyApp(vm: MusicViewModel = viewModel()) {
+    // Sin cuenta no se puede entrar a la app.
+    if (vm.session == null) {
+        AuthScreen(vm)
+    } else {
+        MainScaffold(vm)
+    }
+}
+
+@Composable
+private fun MainScaffold(vm: MusicViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     val pickCategory: (String) -> Unit = { query ->
         vm.query = query
@@ -315,6 +328,21 @@ private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit) {
 private fun LibraryScreen(vm: MusicViewModel) {
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenTitle("Tu biblioteca")
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                vm.session?.email.orEmpty(),
+                color = Color.Gray,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { vm.signOut() }) {
+                Text("Cerrar sesión", color = Green)
+            }
+        }
         if (vm.favorites.isEmpty()) {
             Text(
                 "Aún no tienes canciones guardadas. Toca el corazón en cualquier canción.",
@@ -473,6 +501,12 @@ private fun PlayerDock(vm: MusicViewModel, song: Song) {
                 Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             FavoriteButton(vm, song)
+            IconButton(onClick = {
+                player?.pause()
+                vm.closePlayer()
+            }) {
+                Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.White)
+            }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -532,6 +566,90 @@ private fun PlayerDock(vm: MusicViewModel, song: Song) {
                     modifier = Modifier.size(32.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthScreen(vm: MusicViewModel) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var register by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val submit = {
+        focus.clearFocus()
+        vm.authenticate(email, password, register)
+    }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedBorderColor = Green,
+        unfocusedBorderColor = Color.Gray,
+        cursorColor = Green,
+        focusedLabelColor = Green,
+        unfocusedLabelColor = Color.Gray
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B3A28), Background)))
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("Lusanify", color = Green, fontSize = 42.sp, fontWeight = FontWeight.Bold)
+        Text("Tu música, tu cuenta", color = Color.Gray)
+        Spacer(modifier = Modifier.height(32.dp))
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Correo") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Contraseña") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        vm.authError?.let {
+            Text(it, color = Color(0xFFFF6B6B), modifier = Modifier.padding(top = 12.dp))
+        }
+        vm.authInfo?.let {
+            Text(it, color = Color.White, modifier = Modifier.padding(top = 12.dp))
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = { submit() },
+            enabled = !vm.authLoading,
+            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Color.Black),
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            if (vm.authLoading) {
+                CircularProgressIndicator(color = Color.Black, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+            } else {
+                Text(if (register) "Crear cuenta" else "Entrar", fontWeight = FontWeight.Bold)
+            }
+        }
+        TextButton(onClick = { register = !register }) {
+            Text(
+                if (register) "¿Ya tienes cuenta? Inicia sesión" else "¿No tienes cuenta? Regístrate",
+                color = Color.White
+            )
         }
     }
 }

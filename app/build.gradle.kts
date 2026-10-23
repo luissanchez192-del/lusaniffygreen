@@ -24,6 +24,9 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
+        // Datos públicos de Supabase (la clave publishable está pensada para ir en la app).
+        buildConfigField("String", "SUPABASE_URL", "\"https://ibrlwhyrialnhbhpzdra.supabase.co\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AJDpbVXLh65T7hWi4id96w_l2g_bLWa\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
