@@ -19,6 +19,10 @@ data class Snippet(val title: String?, val channelTitle: String?, val thumbnails
 data class Thumbnails(val medium: Thumb?)
 data class Thumb(val url: String?)
 
+data class VideosResponse(val items: List<VideoItem> = emptyList())
+data class VideoItem(val id: String?, val snippet: Snippet?, val status: VideoStatus?)
+data class VideoStatus(val embeddable: Boolean?)
+
 interface YouTubeApi {
     // Cada búsqueda cuesta 100 unidades de la cuota diaria gratuita (10,000).
     @GET("youtube/v3/search")
@@ -27,10 +31,22 @@ interface YouTubeApi {
         @Query("key") key: String,
         @Query("part") part: String = "snippet",
         @Query("type") type: String = "video",
-        @Query("videoCategoryId") category: String = "10",
+        @Query("videoCategoryId") category: String? = "10",
         @Query("videoEmbeddable") embeddable: String = "true",
-        @Query("maxResults") maxResults: Int = 20
+        @Query("maxResults") maxResults: Int = 20,
+        @Query("eventType") eventType: String? = null
     ): SearchResponse
+
+    // Los videos más populares de la categoría Música cuestan solo 1 unidad de cuota.
+    @GET("youtube/v3/videos")
+    suspend fun trending(
+        @Query("key") key: String,
+        @Query("part") part: String = "snippet,status",
+        @Query("chart") chart: String = "mostPopular",
+        @Query("videoCategoryId") category: String = "10",
+        @Query("regionCode") region: String = "MX",
+        @Query("maxResults") maxResults: Int = 25
+    ): VideosResponse
 }
 
 object YouTubeClient {

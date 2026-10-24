@@ -15,6 +15,8 @@ import java.io.IOException
 
 enum class RepeatMode { OFF, ALL, ONE }
 
+enum class HomeMode { MUSIC, PODCASTS, LIVE }
+
 data class Playlist(val id: String, val name: String)
 
 data class Session(
@@ -68,12 +70,29 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null)
         private set
 
+    // ---------- Inicio ----------
+    var homeMode by mutableStateOf(HomeMode.MUSIC)
+        private set
+    var trending by mutableStateOf<List<Song>>(emptyList())
+        private set
+    var podcasts by mutableStateOf<List<Song>>(emptyList())
+        private set
+    var liveNow by mutableStateOf<List<Song>>(emptyList())
+        private set
+    var feedLoading by mutableStateOf(false)
+        private set
+    var recents by mutableStateOf(loadRecents())
+        private set
+
     val current: Song? get() = queue.getOrNull(index)
     val hasNext: Boolean get() = index in 0 until queue.lastIndex
     val hasPrevious: Boolean get() = index > 0
 
     init {
-        if (session != null) refreshSession()
+        if (session != null) {
+            refreshSession()
+            loadTrending()
+        }
     }
 
     // =====================  Autenticación  =====================
@@ -116,6 +135,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             .remove(KEY_ACCESS).remove(KEY_REFRESH).remove(KEY_USER_ID).remove(KEY_EMAIL)
             .apply()
         favorites = emptyList()
+        recents = emptyList()
+        homeMode = HomeMode.MUSIC
         playlists = emptyList()
         openPlaylist = null
         openPlaylistSongs = emptyList()
@@ -129,8 +150,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private fun startSession(response: AuthResponse) {
         saveSession(response)
         favorites = loadFavorites()
+        recents = loadRecents()
         syncFavorites()
         loadPlaylists()
+        loadTrending()
     }
 
     private fun refreshSession() {
@@ -378,6 +401,82 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearNotice() {
         notice = null
+    }
+
+    // =====================  Inicio  =====================
+
+    fun selectHomeMode(mode: HomeMode) {
+        homeMode = mode
+        if (mode == HomeMode.PODCASTS && podcasts.isEmpty()) loadFeed(mode)
+        if (mode == HomeMode.LIVE && liveNow.isEmpty()) loadFeed(mode)
+    }
+
+    fun loadTrending() {
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank() || trending.isNotEmpty()) return
+        viewModelScope.launch {
+            try {
+                val response = YouTubeClient.api.trending(BuildConfig.YOUTUBE_API_KEY)
+                trending = response.items
+                    .filter { it.status?.embeddable != false }
+                    .mapNotNull { it.toSong() }
+                    .distinctBy { it.youtubeId }
+            } catch (e: Exception) {
+                // Si falla, el Inicio simplemente no muestra la sección de lanzamientos.
+            }
+        }
+    }
+
+    private fun loadFeed(mode: HomeMode) {
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            notice = "Falta la clave de YouTube."
+            return
+        }
+        viewModelScope.launch {
+            feedLoading = true
+            try {
+                val key = BuildConfig.YOUTUBE_API_KEY
+                val response = if (mode == HomeMode.PODCASTS) {
+                    YouTubeClient.api.search("podcast en español", key, category = null)
+                } else {
+                    YouTubeClient.api.search("música en vivo", key, eventType = "live")
+                }
+                val songs = response.items.mapNotNull { it.toSong() }.distinctBy { it.youtubeId }
+                if (mode == HomeMode.PODCASTS) podcasts = songs else liveNow = songs
+            } catch (e: HttpException) {
+                notice = "No se pudo cargar (${e.code()})."
+            } catch (e: IOException) {
+                notice = "Sin conexión a internet."
+            } finally {
+                feedLoading = false
+            }
+        }
+    }
+
+    fun addRecent(song: Song) {
+        recents = (listOf(song) + recents.filter { it.youtubeId != song.youtubeId }).take(20)
+        val userId = session?.userId ?: return
+        prefs.edit().putString("recents_$userId", gson.toJson(recents)).apply()
+    }
+
+    private fun loadRecents(): List<Song> {
+        val userId = session?.userId ?: return emptyList()
+        val json = prefs.getString("recents_$userId", null) ?: return emptyList()
+        return try {
+            gson.fromJson(json, Array<Song>::class.java).toList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun VideoItem.toSong(): Song? {
+        val videoId = id ?: return null
+        val s = snippet ?: return null
+        return Song(
+            youtubeId = videoId,
+            title = decode(s.title.orEmpty()),
+            artist = decode(s.channelTitle.orEmpty()),
+            thumbnail = s.thumbnails?.medium?.url.orEmpty()
+        )
     }
 
     fun loadPlaylists() {
