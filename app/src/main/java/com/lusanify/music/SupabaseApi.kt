@@ -31,7 +31,56 @@ data class FavoriteRow(
     val thumbnail: String
 )
 
+data class PlaylistRow(val id: String, val name: String)
+
+data class NewPlaylist(val name: String)
+
+data class PlaylistSongRow(
+    @SerializedName("playlist_id") val playlistId: String,
+    @SerializedName("youtube_id") val youtubeId: String,
+    val title: String,
+    val artist: String,
+    val thumbnail: String
+)
+
 interface SupabaseApi {
+    @GET("rest/v1/playlists?select=id,name&order=created_at.desc")
+    suspend fun playlists(@Header("Authorization") bearer: String): List<PlaylistRow>
+
+    @POST("rest/v1/playlists")
+    suspend fun createPlaylist(
+        @Header("Authorization") bearer: String,
+        @Body body: NewPlaylist,
+        @Header("Prefer") prefer: String = "return=representation"
+    ): List<PlaylistRow>
+
+    @DELETE("rest/v1/playlists")
+    suspend fun deletePlaylist(
+        @Header("Authorization") bearer: String,
+        @Query("id") idFilter: String
+    ): Response<Unit>
+
+    @GET("rest/v1/playlist_songs?select=youtube_id,title,artist,thumbnail&order=created_at.asc")
+    suspend fun playlistSongs(
+        @Header("Authorization") bearer: String,
+        @Query("playlist_id") playlistFilter: String
+    ): List<FavoriteRow>
+
+    @POST("rest/v1/playlist_songs")
+    suspend fun addPlaylistSong(
+        @Header("Authorization") bearer: String,
+        @Body row: PlaylistSongRow,
+        @Query("on_conflict") onConflict: String = "playlist_id,youtube_id",
+        @Header("Prefer") prefer: String = "resolution=ignore-duplicates,return=minimal"
+    ): Response<Unit>
+
+    @DELETE("rest/v1/playlist_songs")
+    suspend fun removePlaylistSong(
+        @Header("Authorization") bearer: String,
+        @Query("playlist_id") playlistFilter: String,
+        @Query("youtube_id") youtubeFilter: String
+    ): Response<Unit>
+
     @POST("auth/v1/signup")
     suspend fun signUp(@Body body: AuthRequest): AuthResponse
 

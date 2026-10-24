@@ -15,6 +15,8 @@ import java.io.IOException
 
 enum class RepeatMode { OFF, ALL, ONE }
 
+data class Playlist(val id: String, val name: String)
+
 data class Session(
     val accessToken: String,
     val refreshToken: String,
@@ -52,6 +54,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var queue by mutableStateOf<List<Song>>(emptyList())
         private set
     var index by mutableStateOf(-1)
+        private set
+
+    // ---------- Playlists ----------
+    var playlists by mutableStateOf<List<Playlist>>(emptyList())
+        private set
+    var openPlaylist by mutableStateOf<Playlist?>(null)
+        private set
+    var openPlaylistSongs by mutableStateOf<List<Song>>(emptyList())
+        private set
+
+    // Mensaje corto para mostrar al usuario (se limpia después de mostrarse).
+    var notice by mutableStateOf<String?>(null)
         private set
 
     val current: Song? get() = queue.getOrNull(index)
@@ -102,6 +116,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             .remove(KEY_ACCESS).remove(KEY_REFRESH).remove(KEY_USER_ID).remove(KEY_EMAIL)
             .apply()
         favorites = emptyList()
+        playlists = emptyList()
+        openPlaylist = null
+        openPlaylistSongs = emptyList()
         queue = emptyList()
         index = -1
         results = emptyList()
@@ -113,6 +130,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         saveSession(response)
         favorites = loadFavorites()
         syncFavorites()
+        loadPlaylists()
     }
 
     private fun refreshSession() {
@@ -122,6 +140,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 val response = SupabaseClient.api.refresh(RefreshRequest(current.refreshToken))
                 saveSession(response)
                 syncFavorites()
+                loadPlaylists()
             } catch (e: HttpException) {
                 // El refresh token ya no sirve: hay que volver a entrar.
                 if (e.code() == 400 || e.code() == 401) signOut()
@@ -354,6 +373,124 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun favoritesKey(userId: String) = "favorites_$userId"
+
+    // =====================  Playlists  =====================
+
+    fun clearNotice() {
+        notice = null
+    }
+
+    fun loadPlaylists() {
+        viewModelScope.launch {
+            try {
+                val rows = withToken { token -> SupabaseClient.api.playlists("Bearer $token") } ?: return@launch
+                playlists = rows.map { Playlist(it.id, it.name) }
+            } catch (e: Exception) {
+                // Sin conexión: se conservan las playlists que ya estaban en pantalla.
+            }
+        }
+    }
+
+    fun createPlaylist(name: String, firstSong: Song? = null) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val created = withToken { token ->
+                    SupabaseClient.api.createPlaylist("Bearer $token", NewPlaylist(clean))
+                }?.firstOrNull()
+                if (created == null) {
+                    notice = "No se pudo crear la playlist."
+                    return@launch
+                }
+                val playlist = Playlist(created.id, created.name)
+                playlists = listOf(playlist) + playlists
+                notice = "Playlist «${playlist.name}» creada."
+                if (firstSong != null) addToPlaylist(playlist, firstSong)
+            } catch (e: Exception) {
+                notice = "No se pudo crear la playlist."
+            }
+        }
+    }
+
+    fun deletePlaylist(playlist: Playlist) {
+        playlists = playlists.filterNot { it.id == playlist.id }
+        if (openPlaylist?.id == playlist.id) closeOpenPlaylist()
+        viewModelScope.launch {
+            try {
+                withToken { token -> SupabaseClient.api.deletePlaylist("Bearer $token", "eq.${playlist.id}") }
+            } catch (e: Exception) {
+                notice = "No se pudo borrar la playlist."
+                loadPlaylists()
+            }
+        }
+    }
+
+    fun showPlaylist(playlist: Playlist) {
+        openPlaylist = playlist
+        openPlaylistSongs = emptyList()
+        loadPlaylistSongs(playlist)
+    }
+
+    fun closeOpenPlaylist() {
+        openPlaylist = null
+        openPlaylistSongs = emptyList()
+    }
+
+    private fun loadPlaylistSongs(playlist: Playlist) {
+        viewModelScope.launch {
+            try {
+                val rows = withToken { token ->
+                    SupabaseClient.api.playlistSongs("Bearer $token", "eq.${playlist.id}")
+                } ?: return@launch
+                if (openPlaylist?.id == playlist.id) {
+                    openPlaylistSongs = rows.map { Song(it.youtubeId, it.title, it.artist, it.thumbnail) }
+                }
+            } catch (e: Exception) {
+                notice = "No se pudieron cargar las canciones."
+            }
+        }
+    }
+
+    fun addToPlaylist(playlist: Playlist, song: Song) {
+        viewModelScope.launch {
+            try {
+                val response = withToken { token ->
+                    SupabaseClient.api.addPlaylistSong(
+                        "Bearer $token",
+                        PlaylistSongRow(playlist.id, song.youtubeId, song.title, song.artist, song.thumbnail)
+                    )
+                }
+                // 409 significa que la canción ya estaba en la playlist.
+                if (response != null && !response.isSuccessful && response.code() != 409) {
+                    notice = "No se pudo agregar la canción."
+                    return@launch
+                }
+                notice = "Agregada a «${playlist.name}»."
+                if (openPlaylist?.id == playlist.id) loadPlaylistSongs(playlist)
+            } catch (e: Exception) {
+                notice = "No se pudo agregar la canción."
+            }
+        }
+    }
+
+    fun removeFromPlaylist(playlist: Playlist, song: Song) {
+        openPlaylistSongs = openPlaylistSongs.filterNot { it.youtubeId == song.youtubeId }
+        viewModelScope.launch {
+            try {
+                withToken { token ->
+                    SupabaseClient.api.removePlaylistSong(
+                        "Bearer $token",
+                        "eq.${playlist.id}",
+                        "eq.${song.youtubeId}"
+                    )
+                }
+            } catch (e: Exception) {
+                notice = "No se pudo quitar la canción."
+                loadPlaylistSongs(playlist)
+            }
+        }
+    }
 
     private fun SearchItem.toSong(): Song? {
         val videoId = id?.videoId ?: return null

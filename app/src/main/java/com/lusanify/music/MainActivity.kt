@@ -2,6 +2,7 @@ package com.lusanify.music
 
 import android.app.Activity
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -17,9 +18,13 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
@@ -41,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -134,6 +141,16 @@ private fun MainScaffold(vm: MusicViewModel) {
         if (vm.current == null) expanded = false
     }
 
+    var songToAdd by remember { mutableStateOf<Song?>(null) }
+    val onAdd: (Song) -> Unit = { songToAdd = it }
+
+    LaunchedEffect(vm.notice) {
+        vm.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            vm.clearNotice()
+        }
+    }
+
     val pickCategory: (String) -> Unit = { query ->
         vm.query = query
         vm.search()
@@ -161,8 +178,8 @@ private fun MainScaffold(vm: MusicViewModel) {
             ) {
                 when (tab) {
                     0 -> HomeScreen(vm, pickCategory)
-                    1 -> SearchScreen(vm, pickCategory)
-                    else -> LibraryScreen(vm)
+                    1 -> SearchScreen(vm, pickCategory, onAdd)
+                    else -> LibraryScreen(vm, onAdd)
                 }
             }
         }
@@ -178,6 +195,21 @@ private fun MainScaffold(vm: MusicViewModel) {
                 onCollapse = { expanded = false },
                 onCollapsedHeight = { dockHeightPx = it },
                 modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        songToAdd?.let { song ->
+            AddToPlaylistDialog(
+                playlists = vm.playlists,
+                onPick = {
+                    vm.addToPlaylist(it, song)
+                    songToAdd = null
+                },
+                onCreate = {
+                    vm.createPlaylist(it, song)
+                    songToAdd = null
+                },
+                onDismiss = { songToAdd = null }
             )
         }
     }
@@ -305,7 +337,7 @@ private fun CategoryCard(category: Category, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit) {
+private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit, onAdd: (Song) -> Unit) {
     val focus = LocalFocusManager.current
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenTitle("Buscar")
@@ -358,7 +390,7 @@ private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit) {
                 modifier = Modifier.padding(16.dp)
             )
 
-            vm.results.isNotEmpty() -> SongList(vm, vm.results)
+            vm.results.isNotEmpty() -> SongList(vm, vm.results, onAdd)
 
             else -> LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
@@ -377,38 +409,279 @@ private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun LibraryScreen(vm: MusicViewModel) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenTitle("Tu biblioteca")
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                vm.session?.email.orEmpty(),
-                color = Color.Gray,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = { vm.signOut() }) {
-                Text("Cerrar sesión", color = Green)
+private fun LibraryScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
+    var showFavorites by remember { mutableStateOf(false) }
+    var showCreate by remember { mutableStateOf(false) }
+    var toDelete by remember { mutableStateOf<Playlist?>(null) }
+    val openPlaylist = vm.openPlaylist
+
+    when {
+        openPlaylist != null -> PlaylistScreen(vm, openPlaylist, onAdd)
+        showFavorites -> FavoritesScreen(vm, onAdd) { showFavorites = false }
+        else -> Column(modifier = Modifier.fillMaxSize()) {
+            ScreenTitle("Tu biblioteca")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    vm.session?.email.orEmpty(),
+                    color = Color.Gray,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { vm.signOut() }) {
+                    Text("Cerrar sesión", color = Green)
+                }
+            }
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                item {
+                    LibraryEntry(
+                        icon = Icons.Filled.Favorite,
+                        cover = Brush.linearGradient(listOf(Color(0xFF4B2BEF), Color(0xFF9AA8FF))),
+                        title = "Canciones que te gustan",
+                        subtitle = "${vm.favorites.size} canciones",
+                        onClick = { showFavorites = true }
+                    )
+                }
+                items(vm.playlists.size) { position ->
+                    val playlist = vm.playlists[position]
+                    LibraryEntry(
+                        icon = Icons.Filled.LibraryMusic,
+                        cover = Brush.linearGradient(listOf(Surface2, Color(0xFF3A3A3A))),
+                        title = playlist.name,
+                        subtitle = "Playlist",
+                        onClick = { vm.showPlaylist(playlist) },
+                        trailing = {
+                            IconButton(onClick = { toDelete = playlist }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Borrar playlist", tint = Color.Gray)
+                            }
+                        }
+                    )
+                }
+                item {
+                    TextButton(
+                        onClick = { showCreate = true },
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = Green)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Nueva playlist", color = Green)
+                    }
+                }
             }
         }
-        if (vm.favorites.isEmpty()) {
+    }
+
+    if (showCreate) {
+        NamePlaylistDialog(
+            onConfirm = {
+                vm.createPlaylist(it)
+                showCreate = false
+            },
+            onDismiss = { showCreate = false }
+        )
+    }
+    toDelete?.let { playlist ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("Borrar playlist") },
+            text = { Text("¿Borrar «${playlist.name}»? Las canciones no se borran de YouTube.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deletePlaylist(playlist)
+                    toDelete = null
+                }) { Text("Borrar", color = Color(0xFFFF6B6B)) }
+            },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun LibraryEntry(
+    icon: ImageVector,
+    cover: Brush,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(cover),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White)
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                "Aún no tienes canciones guardadas. Toca el corazón en cualquier canción.",
-                color = Color.Gray,
-                modifier = Modifier.padding(horizontal = 16.dp)
+                title,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        } else {
-            SongList(vm, vm.favorites)
+            Text(subtitle, color = Color.Gray)
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun DetailHeader(title: String, subtitle: String, onBack: () -> Unit, onPlay: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.Filled.ArrowBack, contentDescription = "Volver", tint = Color.White)
+        }
+        Text(
+            title,
+            color = Color.White,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+        Text(subtitle, color = Color.Gray, modifier = Modifier.padding(horizontal = 8.dp))
+        Button(
+            onClick = onPlay,
+            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Color.Black),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Reproducir", fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
-private fun SongList(vm: MusicViewModel, songs: List<Song>) {
+private fun FavoritesScreen(vm: MusicViewModel, onAdd: (Song) -> Unit, onBack: () -> Unit) {
+    BackHandler(enabled = true) { onBack() }
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailHeader(
+            title = "Canciones que te gustan",
+            subtitle = "${vm.favorites.size} canciones",
+            onBack = onBack,
+            onPlay = { if (vm.favorites.isNotEmpty()) vm.play(vm.favorites, 0) }
+        )
+        if (vm.favorites.isEmpty()) {
+            Text(
+                "Aún no tienes canciones guardadas. Toca el corazón en cualquier canción.",
+                color = Color.Gray,
+                modifier = Modifier.padding(16.dp)
+            )
+        } else {
+            SongList(vm, vm.favorites, onAdd)
+        }
+    }
+}
+
+@Composable
+private fun PlaylistScreen(vm: MusicViewModel, playlist: Playlist, onAdd: (Song) -> Unit) {
+    BackHandler(enabled = true) { vm.closeOpenPlaylist() }
+    val songs = vm.openPlaylistSongs
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailHeader(
+            title = playlist.name,
+            subtitle = "${songs.size} canciones",
+            onBack = { vm.closeOpenPlaylist() },
+            onPlay = { if (songs.isNotEmpty()) vm.play(songs, 0) }
+        )
+        if (songs.isEmpty()) {
+            Text(
+                "Esta playlist está vacía. Usa el botón de agregar a playlist en cualquier canción.",
+                color = Color.Gray,
+                modifier = Modifier.padding(16.dp)
+            )
+        } else {
+            SongList(vm, songs, onAdd, onRemove = { vm.removeFromPlaylist(playlist, it) })
+        }
+    }
+}
+
+@Composable
+private fun NamePlaylistDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nueva playlist") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(80) },
+                label = { Text("Nombre") },
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) {
+                Text("Crear", color = Green)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun AddToPlaylistDialog(
+    playlists: List<Playlist>,
+    onPick: (Playlist) -> Unit,
+    onCreate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var creating by remember { mutableStateOf(false) }
+    if (creating) {
+        NamePlaylistDialog(onConfirm = onCreate, onDismiss = { creating = false })
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Agregar a playlist") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                TextButton(onClick = { creating = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Green)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Nueva playlist", color = Green)
+                }
+                if (playlists.isEmpty()) {
+                    Text("Aún no tienes playlists.", color = Color.Gray, modifier = Modifier.padding(8.dp))
+                }
+                playlists.forEach { playlist ->
+                    Text(
+                        playlist.name,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(playlist) }
+                            .padding(horizontal = 8.dp, vertical = 14.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun SongList(
+    vm: MusicViewModel,
+    songs: List<Song>,
+    onAdd: (Song) -> Unit,
+    onRemove: ((Song) -> Unit)? = null
+) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         itemsIndexed(songs, key = { _, song -> song.youtubeId }) { position, song ->
             val isCurrent = vm.current?.youtubeId == song.youtubeId
@@ -436,6 +709,15 @@ private fun SongList(vm: MusicViewModel, songs: List<Song>) {
                     Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FavoriteButton(vm, song)
+                if (onRemove != null) {
+                    IconButton(onClick = { onRemove(song) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Quitar de la playlist", tint = Color.Gray)
+                    }
+                } else {
+                    IconButton(onClick = { onAdd(song) }) {
+                        Icon(Icons.Filled.PlaylistAdd, contentDescription = "Agregar a playlist", tint = Color.Gray)
+                    }
+                }
             }
         }
     }
