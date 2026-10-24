@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
 
+enum class RepeatMode { OFF, ALL, ONE }
+
 data class Session(
     val accessToken: String,
     val refreshToken: String,
@@ -194,7 +196,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             error = null
             try {
                 val response = YouTubeClient.api.search(q, BuildConfig.YOUTUBE_API_KEY)
-                results = response.items.mapNotNull { it.toSong() }
+                results = response.items.mapNotNull { it.toSong() }.distinctBy { it.youtubeId }
                 if (results.isEmpty()) error = "Sin resultados para \"$q\"."
             } catch (e: HttpException) {
                 error = when (e.code()) {
@@ -218,21 +220,79 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     // =====================  Reproducción  =====================
 
+    private var originalQueue: List<Song> = emptyList()
+
+    var shuffle by mutableStateOf(false)
+        private set
+    var repeatMode by mutableStateOf(RepeatMode.OFF)
+        private set
+
+    // Sube cada vez que hay que repetir la misma canción (modo repetir una).
+    var replayTick by mutableStateOf(0)
+        private set
+
+    val canNext: Boolean
+        get() = hasNext || (repeatMode == RepeatMode.ALL && queue.size > 1)
+
     fun play(list: List<Song>, position: Int) {
-        queue = list
-        index = position
+        originalQueue = list
+        val chosen = list.getOrNull(position)
+        if (shuffle && chosen != null) {
+            queue = listOf(chosen) + list.filter { it.youtubeId != chosen.youtubeId }.shuffled()
+            index = 0
+        } else {
+            queue = list
+            index = position
+        }
+    }
+
+    fun jumpTo(position: Int) {
+        if (position in queue.indices) index = position
     }
 
     fun next() {
-        if (hasNext) index += 1
+        if (hasNext) {
+            index += 1
+        } else if (repeatMode == RepeatMode.ALL && queue.isNotEmpty()) {
+            index = 0
+        }
     }
 
     fun previous() {
         if (hasPrevious) index -= 1
     }
 
+    // Se llama cuando termina una canción.
+    fun onTrackEnded() {
+        if (repeatMode == RepeatMode.ONE) replayTick += 1 else next()
+    }
+
+    fun toggleShuffle() {
+        val song = current
+        if (!shuffle) {
+            originalQueue = queue
+            if (song != null) {
+                queue = listOf(song) + queue.filter { it.youtubeId != song.youtubeId }.shuffled()
+                index = 0
+            }
+        } else if (originalQueue.isNotEmpty()) {
+            queue = originalQueue
+            index = queue.indexOfFirst { it.youtubeId == song?.youtubeId }.coerceAtLeast(0)
+        }
+        shuffle = !shuffle
+    }
+
+    fun cycleRepeat() {
+        repeatMode = when (repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+    }
+
     fun closePlayer() {
         queue = emptyList()
+        originalQueue = emptyList()
         index = -1
     }
 

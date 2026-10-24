@@ -3,6 +3,7 @@ package com.lusanify.music
 import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,10 +24,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.*
@@ -36,13 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +118,9 @@ fun LusanifyApp(vm: MusicViewModel = viewModel()) {
 @Composable
 private fun MainScaffold(vm: MusicViewModel) {
     var tab by remember { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(false) }
+    var dockHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
     val context = LocalContext.current
 
     LaunchedEffect(Unit) { InterstitialManager.load(context) }
@@ -118,6 +129,10 @@ private fun MainScaffold(vm: MusicViewModel) {
             (context as? Activity)?.let { InterstitialManager.onSongStarted(it) }
         }
     }
+    // Si se cierra el reproductor, la pantalla completa también se cierra.
+    LaunchedEffect(vm.current == null) {
+        if (vm.current == null) expanded = false
+    }
 
     val pickCategory: (String) -> Unit = { query ->
         vm.query = query
@@ -125,23 +140,45 @@ private fun MainScaffold(vm: MusicViewModel) {
         tab = 1
     }
 
-    Scaffold(
-        containerColor = Background,
-        bottomBar = {
-            Column {
-                // El banner solo aparece cuando no hay reproductor abierto, para no quitar espacio.
-                if (vm.current == null) BannerAd()
-                vm.current?.let { PlayerDock(vm, it) }
-                BottomNav(selected = tab, onSelect = { tab = it })
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Background,
+            bottomBar = {
+                Column {
+                    // El banner solo aparece cuando no hay reproductor abierto, para no quitar espacio.
+                    if (vm.current == null) BannerAd()
+                    BottomNav(selected = tab, onSelect = { tab = it })
+                }
+            }
+        ) { padding ->
+            val dockHeight = if (vm.current != null) with(density) { dockHeightPx.toDp() } else 0.dp
+            Box(
+                modifier = Modifier
+                    .padding(padding)
+                    .padding(bottom = dockHeight)
+                    .fillMaxSize()
+                    .background(Background)
+            ) {
+                when (tab) {
+                    0 -> HomeScreen(vm, pickCategory)
+                    1 -> SearchScreen(vm, pickCategory)
+                    else -> LibraryScreen(vm)
+                }
             }
         }
-    ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize().background(Background)) {
-            when (tab) {
-                0 -> HomeScreen(vm, pickCategory)
-                1 -> SearchScreen(vm, pickCategory)
-                else -> LibraryScreen(vm)
-            }
+
+        // El reproductor vive fuera del Scaffold para poder crecer a pantalla completa
+        // sin reiniciar el video.
+        vm.current?.let { song ->
+            PlayerLayer(
+                vm = vm,
+                song = song,
+                expanded = expanded,
+                onExpand = { expanded = true },
+                onCollapse = { expanded = false },
+                onCollapsedHeight = { dockHeightPx = it },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -416,13 +453,23 @@ private fun FavoriteButton(vm: MusicViewModel, song: Song) {
     }
 }
 
+private val NavHeight = 80.dp
+
 private fun formatTime(seconds: Float): String {
     val total = seconds.toInt()
     return "%d:%02d".format(total / 60, total % 60)
 }
 
 @Composable
-private fun PlayerDock(vm: MusicViewModel, song: Song) {
+private fun PlayerLayer(
+    vm: MusicViewModel,
+    song: Song,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    onCollapse: () -> Unit,
+    onCollapsedHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var player by remember { mutableStateOf<YouTubePlayer?>(null) }
     var playing by remember { mutableStateOf(false) }
@@ -430,7 +477,7 @@ private fun PlayerDock(vm: MusicViewModel, song: Song) {
     var duration by remember { mutableFloatStateOf(0f) }
     var seeking by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
-    val onEnded by rememberUpdatedState({ vm.next() })
+    val onEnded by rememberUpdatedState({ vm.onTrackEnded() })
 
     // Un solo reproductor para toda la sesión: al cambiar de canción solo se carga otro video.
     LaunchedEffect(song.youtubeId, player) {
@@ -439,13 +486,63 @@ private fun PlayerDock(vm: MusicViewModel, song: Song) {
         duration = 0f
         player?.loadVideo(song.youtubeId, 0f)
     }
+    LaunchedEffect(vm.replayTick) {
+        if (vm.replayTick > 0) {
+            player?.seekTo(0f)
+            player?.play()
+        }
+    }
+    BackHandler(enabled = expanded) { onCollapse() }
 
-    Column(
-        modifier = Modifier
+    val togglePlay: () -> Unit = { player?.let { if (playing) it.pause() else it.play() } }
+    val close: () -> Unit = {
+        player?.pause()
+        vm.closePlayer()
+    }
+
+    val rootModifier = if (expanded) {
+        modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF2E5B3E), Background)))
+            .padding(horizontal = 8.dp)
+    } else {
+        modifier
             .fillMaxWidth()
+            .padding(bottom = NavHeight)
+            .onSizeChanged { onCollapsedHeight(it.height) }
             .background(Surface1)
             .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
+    }
+    val videoModifier = if (expanded) {
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(220.dp).clip(RoundedCornerShape(12.dp))
+    } else {
+        Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp))
+    }
+
+    Column(modifier = rootModifier) {
+        if (expanded) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCollapse) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Minimizar",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Text(
+                    "Reproduciendo",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = close) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.White)
+                }
+            }
+        }
+
         AndroidView(
             factory = { ctx ->
                 YouTubePlayerView(ctx).apply {
@@ -490,10 +587,7 @@ private fun PlayerDock(vm: MusicViewModel, song: Song) {
                 lifecycleOwner.lifecycle.removeObserver(it)
                 it.release()
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(200.dp)
-                .clip(RoundedCornerShape(12.dp))
+            modifier = videoModifier
         )
 
         playerError?.let {
@@ -504,82 +598,170 @@ private fun PlayerDock(vm: MusicViewModel, song: Song) {
             )
         }
 
-        Row(modifier = Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    song.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            FavoriteButton(vm, song)
-            IconButton(onClick = {
-                player?.pause()
-                vm.closePlayer()
-            }) {
-                Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.White)
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(formatTime(position), color = Color.Gray, fontSize = 12.sp)
-            Slider(
-                value = position.coerceIn(0f, maxOf(duration, 1f)),
-                onValueChange = {
-                    seeking = true
-                    position = it
-                },
-                onValueChangeFinished = {
-                    player?.seekTo(position)
-                    seeking = false
-                },
-                valueRange = 0f..maxOf(duration, 1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Surface2
-                ),
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-            )
-            Text(formatTime(duration), color = Color.Gray, fontSize = 12.sp)
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
-                Icon(
-                    Icons.Filled.SkipPrevious,
-                    contentDescription = "Anterior",
-                    tint = if (vm.hasPrevious) Color.White else Color.DarkGray,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(
-                onClick = { player?.let { if (playing) it.pause() else it.play() } },
-                modifier = Modifier.size(56.dp).background(Color.White, CircleShape)
+        if (expanded) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, start = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (playing) "Pausar" else "Reproducir",
-                    tint = Color.Black,
-                    modifier = Modifier.size(34.dp)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        song.title,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(song.artist, color = Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                FavoriteButton(vm, song)
             }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(onClick = { vm.next() }, enabled = vm.hasNext) {
-                Icon(
-                    Icons.Filled.SkipNext,
-                    contentDescription = "Siguiente",
-                    tint = if (vm.hasNext) Color.White else Color.DarkGray,
-                    modifier = Modifier.size(32.dp)
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(formatTime(position), color = Color.LightGray, fontSize = 12.sp)
+                Slider(
+                    value = position.coerceIn(0f, maxOf(duration, 1f)),
+                    onValueChange = {
+                        seeking = true
+                        position = it
+                    },
+                    onValueChangeFinished = {
+                        player?.seekTo(position)
+                        seeking = false
+                    },
+                    valueRange = 0f..maxOf(duration, 1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Surface2
+                    ),
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
+                Text(formatTime(duration), color = Color.LightGray, fontSize = 12.sp)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { vm.toggleShuffle() }) {
+                    Icon(
+                        Icons.Filled.Shuffle,
+                        contentDescription = "Aleatorio",
+                        tint = if (vm.shuffle) Green else Color.White
+                    )
+                }
+                IconButton(onClick = { vm.previous() }, enabled = vm.hasPrevious) {
+                    Icon(
+                        Icons.Filled.SkipPrevious,
+                        contentDescription = "Anterior",
+                        tint = if (vm.hasPrevious) Color.White else Color.DarkGray,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                IconButton(
+                    onClick = togglePlay,
+                    modifier = Modifier.size(64.dp).background(Color.White, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing) "Pausar" else "Reproducir",
+                        tint = Color.Black,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+                IconButton(onClick = { vm.next() }, enabled = vm.canNext) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = "Siguiente",
+                        tint = if (vm.canNext) Color.White else Color.DarkGray,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                IconButton(onClick = { vm.cycleRepeat() }) {
+                    Icon(
+                        imageVector = if (vm.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        contentDescription = "Repetir",
+                        tint = if (vm.repeatMode == RepeatMode.OFF) Color.White else Green
+                    )
+                }
+            }
+
+            Text(
+                "A continuación",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp)
+            )
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                itemsIndexed(vm.queue) { queuePosition, queued ->
+                    val isCurrent = queuePosition == vm.index
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { vm.jumpTo(queuePosition) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(
+                            model = queued.thumbnail,
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp))
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                queued.title,
+                                color = if (isCurrent) Green else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(queued.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        } else {
+            LinearProgressIndicator(
+                progress = if (duration > 0f) (position / duration).coerceIn(0f, 1f) else 0f,
+                color = Green,
+                trackColor = Surface2,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onExpand).padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        song.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = togglePlay) {
+                    Icon(
+                        imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing) "Pausar" else "Reproducir",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                IconButton(onClick = { vm.next() }, enabled = vm.canNext) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = "Siguiente",
+                        tint = if (vm.canNext) Color.White else Color.DarkGray
+                    )
+                }
+                IconButton(onClick = close) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.White)
+                }
             }
         }
     }
