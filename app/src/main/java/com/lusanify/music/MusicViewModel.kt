@@ -332,6 +332,28 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // "En bucle": reproduce tus canciones favoritas una y otra vez.
+    fun playFavoritesLoop() {
+        if (favorites.isEmpty()) {
+            notice = "Aún no tienes canciones que te gusten."
+            return
+        }
+        shuffle = false
+        play(favorites, 0)
+        repeatMode = RepeatMode.ALL
+    }
+
+    // "Mix aleatorio": mezcla lo que escuchaste, tus favoritas y lo que está en tendencia.
+    fun playMix() {
+        val pool = (recents + favorites + trending).distinctBy { it.youtubeId }
+        if (pool.isEmpty()) {
+            notice = "Todavía no hay canciones para mezclar."
+            return
+        }
+        shuffle = false
+        play(pool.shuffled(), 0)
+    }
+
     fun closePlayer() {
         queue = emptyList()
         originalQueue = emptyList()

@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DynamicFeed
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -145,6 +148,7 @@ private fun MainScaffold(vm: MusicViewModel) {
 
     var songToAdd by remember { mutableStateOf<Song?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     val onAdd: (Song) -> Unit = { songToAdd = it }
 
@@ -189,10 +193,12 @@ private fun MainScaffold(vm: MusicViewModel) {
                         onPick = pickCategory,
                         goLibrary = { tab = 2 },
                         onSettings = { showSettings = true },
+                        onHelp = { showHelp = true },
                         onCreatePlaylist = { showCreate = true }
                     )
                     1 -> SearchScreen(vm, pickCategory, onAdd)
-                    else -> LibraryScreen(vm, onAdd)
+                    2 -> LibraryScreen(vm, onAdd)
+                    else -> FeedScreen(vm, onAdd)
                 }
             }
         }
@@ -218,6 +224,23 @@ private fun MainScaffold(vm: MusicViewModel) {
                     showCreate = false
                 },
                 onDismiss = { showCreate = false }
+            )
+        }
+
+        if (showHelp) {
+            AlertDialog(
+                onDismissRequest = { showHelp = false },
+                title = { Text("Ayuda") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("• Busca canciones en la pestaña Buscar o toca un género.")
+                        Text("• Toca el corazón para guardar una canción en «Tus me gusta».")
+                        Text("• Toca el nombre de la canción que suena para abrir la pantalla completa.")
+                        Text("• «En bucle» repite tus favoritas; «Mix aleatorio» mezcla tus canciones.")
+                        Text("• Feed muestra las novedades y lo que está en tendencia.")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Entendido", color = Green) } }
             )
         }
 
@@ -267,7 +290,10 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
         unselectedIconColor = Color.Gray,
         unselectedTextColor = Color.Gray
     )
-    NavigationBar(containerColor = Color.Black) {
+    NavigationBar(
+        containerColor = Color(0xFF0B0B0B),
+        modifier = Modifier.clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+    ) {
         NavigationBarItem(
             selected = selected == 0,
             onClick = { onSelect(0) },
@@ -286,7 +312,14 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
             selected = selected == 2,
             onClick = { onSelect(2) },
             icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
-            label = { Text("Tu biblioteca") },
+            label = { Text("Tu biblioteca", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            colors = colors
+        )
+        NavigationBarItem(
+            selected = selected == 3,
+            onClick = { onSelect(3) },
+            icon = { Icon(Icons.Filled.DynamicFeed, contentDescription = null) },
+            label = { Text("Feed") },
             colors = colors
         )
     }
@@ -330,11 +363,12 @@ private fun HomeScreen(
     onPick: (String) -> Unit,
     goLibrary: () -> Unit,
     onSettings: () -> Unit,
+    onHelp: () -> Unit,
     onCreatePlaylist: () -> Unit
 ) {
     val genreRows = remember { categories.chunked(2) }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { HomeHeader(vm, goLibrary, onSettings) }
+        item { HomeHeader(vm, goLibrary, onSettings, onHelp) }
         item { HomeChips(vm) }
         when (vm.homeMode) {
             HomeMode.MUSIC -> {
@@ -369,26 +403,52 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun HomeHeader(vm: MusicViewModel, goLibrary: () -> Unit, onSettings: () -> Unit) {
+private fun HomeHeader(vm: MusicViewModel, goLibrary: () -> Unit, onSettings: () -> Unit, onHelp: () -> Unit) {
     val initial = vm.session?.email?.firstOrNull()?.uppercase() ?: "L"
+    val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val subtitle = when {
+        hour < 12 -> "¿Listo para comenzar el día?"
+        hour < 19 -> "¿Qué quieres escuchar hoy?"
+        else -> "Un poco de música para cerrar el día"
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(Color(0xFF0B0B0B))
+            .padding(start = 16.dp, end = 8.dp, top = 20.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(Surface2)
-                .clickable(onClick = goLibrary),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(initial, color = Green, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Box(modifier = Modifier.size(52.dp).clickable(onClick = goLibrary)) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Surface2)
+                    .align(Alignment.CenterStart),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(initial, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            }
+            // Punto verde: sesión iniciada.
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF0B0B0B))
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(Green)
+                    .align(Alignment.BottomEnd)
+            )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(greeting(), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("¿Qué quieres escuchar hoy?", color = Color.Gray, fontSize = 14.sp)
+            Text(greeting(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = Color.Gray, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = onHelp) {
+            Icon(Icons.Filled.HelpOutline, contentDescription = "Ayuda", tint = Color.White)
         }
         IconButton(onClick = onSettings) {
             Icon(Icons.Filled.Settings, contentDescription = "Ajustes", tint = Color.White)
@@ -445,12 +505,26 @@ private fun RecentGrid(vm: MusicViewModel, goLibrary: () -> Unit, onCreatePlayli
     val cells = buildList {
         add(
             RecentCell(
-                "Canciones que te gustan",
+                "Tus me gusta",
                 Brush.linearGradient(listOf(Color(0xFF4B2BEF), Color(0xFF9AA8FF))),
                 Icons.Filled.Favorite
             ) { goLibrary() }
         )
-        vm.playlists.take(4).forEach { playlist ->
+        add(
+            RecentCell(
+                "En bucle",
+                Brush.linearGradient(listOf(Color(0xFFE040C0), Color(0xFF8E2DE2))),
+                Icons.Filled.Repeat
+            ) { vm.playFavoritesLoop() }
+        )
+        add(
+            RecentCell(
+                "Mix aleatorio",
+                Brush.linearGradient(listOf(Color(0xFF00C9A7), Color(0xFF2E6FF2))),
+                Icons.Filled.Shuffle
+            ) { vm.playMix() }
+        )
+        vm.playlists.take(2).forEach { playlist ->
             add(
                 RecentCell(
                     playlist.name,
@@ -462,13 +536,16 @@ private fun RecentGrid(vm: MusicViewModel, goLibrary: () -> Unit, onCreatePlayli
                 }
             )
         }
-        add(
-            RecentCell(
-                "Crear playlist",
-                Brush.linearGradient(listOf(Surface2, Surface2)),
-                Icons.Filled.Add
-            ) { onCreatePlaylist() }
-        )
+        // Los espacios que sobran hasta completar 6 invitan a crear una playlist.
+        while (size < 6) {
+            add(
+                RecentCell(
+                    "Crear playlist",
+                    Brush.linearGradient(listOf(Surface2, Surface2)),
+                    Icons.Filled.Add
+                ) { onCreatePlaylist() }
+            )
+        }
     }
     Column(
         modifier = Modifier.padding(horizontal = 16.dp),
@@ -578,6 +655,84 @@ private fun CategoryCard(category: Category, modifier: Modifier = Modifier, onCl
             .padding(12.dp)
     ) {
         Text(category.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    }
+}
+
+@Composable
+private fun FeedScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
+    LaunchedEffect(Unit) { vm.loadTrending() }
+    val songs = remember(vm.trending, vm.recents) {
+        (vm.trending + vm.recents).distinctBy { it.youtubeId }
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenTitle("Feed")
+        if (songs.isEmpty()) {
+            Text(
+                "Todavía no hay novedades. Revisa tu conexión y vuelve a abrir esta pestaña.",
+                color = Color.Gray,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+                itemsIndexed(songs, key = { _, song -> song.youtubeId }) { position, song ->
+                    val isCurrent = vm.current?.youtubeId == song.youtubeId
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { vm.play(songs, position) }
+                        ) {
+                            AsyncImage(
+                                model = song.thumbnail,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(12.dp)
+                                    .size(48.dp)
+                                    .background(Green, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = "Reproducir",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    song.title,
+                                    color = if (isCurrent) Green else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FavoriteButton(vm, song)
+                            IconButton(onClick = { onAdd(song) }) {
+                                Icon(Icons.Filled.PlaylistAdd, contentDescription = "Agregar a playlist", tint = Color.Gray)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1273,6 +1428,7 @@ private fun PlayerLayer(
                     )
                     Text(song.artist, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                FavoriteButton(vm, song)
                 IconButton(onClick = togglePlay) {
                     Icon(
                         imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
