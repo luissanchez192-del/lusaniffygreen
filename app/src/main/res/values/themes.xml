@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema AppCompat oscuro: el botón de Cast (MediaRouteButton) lo necesita. -->
+    <style name="Theme.Lusanify" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#121212</item>
+        <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#000000</item>
+    </style>
+</resources>

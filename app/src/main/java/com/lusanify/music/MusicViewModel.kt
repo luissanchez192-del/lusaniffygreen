@@ -1,23 +1,45 @@
 package com.lusanify.music
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import com.google.gson.Gson
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import retrofit2.HttpException
 import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 enum class RepeatMode { OFF, ALL, ONE }
 
 enum class HomeMode { MUSIC, PODCASTS, LIVE }
 
 data class Playlist(val id: String, val name: String)
+
+// Una canción propia del usuario, guardada en el bucket privado "music".
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val path: String,
+    val mimeType: String
+)
 
 data class Session(
     val accessToken: String,
@@ -67,6 +89,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     // Mensaje corto para mostrar al usuario (se limpia después de mostrarse).
+    // ---------- Mi música (audio propio) ----------
+    var tracks by mutableStateOf<List<Track>>(emptyList())
+        private set
+    var uploading by mutableStateOf(false)
+        private set
+
     var notice by mutableStateOf<String?>(null)
         private set
 
@@ -140,6 +168,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         playlists = emptyList()
         openPlaylist = null
         openPlaylistSongs = emptyList()
+        tracks = emptyList()
         queue = emptyList()
         index = -1
         results = emptyList()
@@ -419,6 +448,157 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun favoritesKey(userId: String) = "favorites_$userId"
 
+    // =====================  Mi música (audio propio)  =====================
+
+    fun loadTracks() {
+        viewModelScope.launch {
+            try {
+                val rows = withToken { token -> SupabaseClient.api.tracks("Bearer $token") } ?: return@launch
+                tracks = rows.map {
+                    Track(it.id, it.title, it.artist, it.storagePath, it.mimeType ?: "audio/mpeg")
+                }
+            } catch (e: Exception) {
+                // Sin conexión: se conserva la lista que ya estaba en pantalla.
+            }
+        }
+    }
+
+    fun uploadTracks(resolver: ContentResolver, uris: List<Uri>) {
+        if (uris.isEmpty() || uploading) return
+        viewModelScope.launch {
+            uploading = true
+            var done = 0
+            var failed = 0
+            for (uri in uris) {
+                try {
+                    if (uploadOne(resolver, uri)) done++ else failed++
+                } catch (e: Exception) {
+                    failed++
+                }
+            }
+            uploading = false
+            loadTracks()
+            notice = when {
+                failed == 0 -> if (done == 1) "Canción subida." else "$done canciones subidas."
+                done == 0 -> "No se pudo subir la música."
+                else -> "$done subidas, $failed con error."
+            }
+        }
+    }
+
+    private suspend fun uploadOne(resolver: ContentResolver, uri: Uri): Boolean {
+        val userId = session?.userId ?: return false
+        var name = "Sin título"
+        var size = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.let { name = it }
+                    if (!cursor.isNull(1)) size = cursor.getLong(1)
+                }
+            }
+        if (size > MAX_UPLOAD_BYTES) {
+            notice = "«$name» pesa más de 50 MB."
+            return false
+        }
+        val type = resolver.getType(uri)
+        val mime = if (type != null && type.startsWith("audio/")) type else "audio/mpeg"
+        val ext = name.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }.take(5).ifEmpty { "mp3" }
+        val path = "$userId/${UUID.randomUUID()}.$ext"
+        val title = name.substringBeforeLast('.').replace('_', ' ').trim().ifEmpty { "Sin título" }.take(200)
+
+        var status = uploadObject(resolver, uri, path, mime, size, session?.accessToken ?: return false)
+        if (status == 401) {
+            // El token caducó: se renueva una vez y se reintenta.
+            val current = session ?: return false
+            val response = SupabaseClient.api.refresh(RefreshRequest(current.refreshToken))
+            saveSession(response)
+            status = uploadObject(resolver, uri, path, mime, size, session?.accessToken ?: return false)
+        }
+        if (status !in 200..299) return false
+
+        val saved = withToken { token ->
+            SupabaseClient.api.addTrack("Bearer $token", NewTrack(title, "", path, maxOf(size, 0L), mime))
+        }
+        return saved?.isSuccessful == true
+    }
+
+    private suspend fun uploadObject(
+        resolver: ContentResolver,
+        uri: Uri,
+        path: String,
+        mime: String,
+        size: Long,
+        token: String
+    ): Int = withContext(Dispatchers.IO) {
+        val body = object : RequestBody() {
+            // El tipo se manda como cabecera aparte (más abajo); OkHttp la respeta si esto es null.
+            override fun contentType() = null
+            override fun contentLength() = size
+            override fun writeTo(sink: BufferedSink) {
+                resolver.openInputStream(uri)?.use { input -> input.copyTo(sink.outputStream()) }
+            }
+        }
+        val request = Request.Builder()
+            .url("${BuildConfig.SUPABASE_URL}/storage/v1/object/music/$path")
+            .header("apikey", BuildConfig.SUPABASE_KEY)
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", mime)
+            .post(body)
+            .build()
+        uploadClient.newCall(request).execute().use { it.code }
+    }
+
+    fun deleteTrack(track: Track) {
+        tracks = tracks.filterNot { it.id == track.id }
+        viewModelScope.launch {
+            try {
+                withToken { token -> SupabaseClient.api.deleteTrack("Bearer $token", "eq.${track.id}") }
+                withToken { token -> SupabaseClient.api.deleteObject("Bearer $token", track.path) }
+            } catch (e: Exception) {
+                notice = "No se pudo borrar la canción."
+                loadTracks()
+            }
+        }
+    }
+
+    // Pide enlaces temporales (12 horas) para escuchar la cola desde el bucket privado.
+    // Devuelve la cola lista y la posición de la canción elegida dentro de ella.
+    suspend fun prepareQueue(list: List<Track>, start: Int): Pair<List<MediaItem>, Int>? {
+        return try {
+            val signed = withToken { token ->
+                SupabaseClient.api.signUrls("Bearer $token", SignRequest(43200, list.map { it.path }))
+            } ?: return null
+            val urls = signed.filter { it.signedURL != null }.associate { it.path to it.signedURL!! }
+            val playable = list.filter { urls.containsKey(it.path) }
+            val items = playable.map { t ->
+                MediaItem.Builder()
+                    .setMediaId(t.id)
+                    .setUri(BuildConfig.SUPABASE_URL + "/storage/v1" + urls.getValue(t.path))
+                    // Cast exige el tipo de archivo para poder mandarlo a la bocina.
+                    .setMimeType(t.mimeType)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(t.title)
+                            .setArtist(t.artist.ifBlank { "Mi música" })
+                            .build()
+                    )
+                    .build()
+            }
+            val chosen = list.getOrNull(start)
+            val startIndex = playable.indexOfFirst { it.id == chosen?.id }.coerceAtLeast(0)
+            if (items.isEmpty()) {
+                notice = "No se pudo preparar la reproducción."
+                null
+            } else {
+                items to startIndex
+            }
+        } catch (e: Exception) {
+            notice = "No se pudo preparar la reproducción."
+            null
+        }
+    }
+
     // =====================  Playlists  =====================
 
     fun clearNotice() {
@@ -629,6 +809,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         HtmlCompat.fromHtml(text, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
 
     private companion object {
+        const val MAX_UPLOAD_BYTES = 50L * 1024 * 1024
+        val uploadClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.MINUTES)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+        }
         const val KEY_ACCESS = "s_access"
         const val KEY_REFRESH = "s_refresh"
         const val KEY_USER_ID = "s_uid"

@@ -1,10 +1,17 @@
 package com.lusanify.music
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.View
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Settings
@@ -68,7 +77,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.content.ContextCompat
+import androidx.mediarouter.app.MediaRouteButton
 import coil.compose.AsyncImage
+import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.ads.MobileAds
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
@@ -76,6 +88,8 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.Abs
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import java.util.Calendar
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Green = Color(0xFF1DB954)
 private val Background = Color(0xFF121212)
@@ -97,7 +111,7 @@ private val categories = listOf(
     Category("Entrenar", "música para entrenar", Color(0xFF148A08))
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MobileAds.initialize(this)
@@ -134,6 +148,35 @@ private fun MainScaffold(vm: MusicViewModel) {
     var dockHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var localBarPx by remember { mutableIntStateOf(0) }
+
+    // Música propia: suena en segundo plano y se puede mandar a una bocina con Cast.
+    val local = remember { LocalPlayback(context.applicationContext) }
+    DisposableEffect(Unit) {
+        local.connect()
+        onDispose { local.release() }
+    }
+    val notificationPermission =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // Una canción de YouTube reemplaza a la música propia que estuviera sonando.
+    LaunchedEffect(vm.current?.youtubeId) {
+        if (vm.current != null) local.stop()
+    }
+    val playTracks: (List<Track>, Int) -> Unit = { list, start ->
+        scope.launch {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            vm.prepareQueue(list, start)?.let { (items, startIndex) ->
+                vm.closePlayer()
+                local.playQueue(items, startIndex)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) { InterstitialManager.load(context) }
     LaunchedEffect(vm.current?.youtubeId) {
@@ -174,12 +217,16 @@ private fun MainScaffold(vm: MusicViewModel) {
             bottomBar = {
                 Column {
                     // El banner solo aparece cuando no hay reproductor abierto, para no quitar espacio.
-                    if (vm.current == null) BannerAd()
+                    if (vm.current == null && !local.active) BannerAd()
                     BottomNav(selected = tab, onSelect = { tab = it })
                 }
             }
         ) { padding ->
-            val dockHeight = if (vm.current != null) with(density) { dockHeightPx.toDp() } else 0.dp
+            val dockHeight = when {
+                vm.current != null -> with(density) { dockHeightPx.toDp() }
+                local.active -> with(density) { localBarPx.toDp() }
+                else -> 0.dp
+            }
             Box(
                 modifier = Modifier
                     .padding(padding)
@@ -197,7 +244,7 @@ private fun MainScaffold(vm: MusicViewModel) {
                         onCreatePlaylist = { showCreate = true }
                     )
                     1 -> SearchScreen(vm, pickCategory, onAdd)
-                    2 -> LibraryScreen(vm, onAdd)
+                    2 -> LibraryScreen(vm, onAdd, local, playTracks)
                     else -> FeedScreen(vm, onAdd)
                 }
             }
@@ -213,6 +260,15 @@ private fun MainScaffold(vm: MusicViewModel) {
                 onExpand = { expanded = true },
                 onCollapse = { expanded = false },
                 onCollapsedHeight = { dockHeightPx = it },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        if (local.active && vm.current == null) {
+            LocalPlayerBar(
+                local = local,
+                onClose = { local.stop() },
+                onHeight = { localBarPx = it },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -238,6 +294,7 @@ private fun MainScaffold(vm: MusicViewModel) {
                         Text("• Toca el nombre de la canción que suena para abrir la pantalla completa.")
                         Text("• «En bucle» repite tus favoritas; «Mix aleatorio» mezcla tus canciones.")
                         Text("• Feed muestra las novedades y lo que está en tendencia.")
+                        Text("• En Tu biblioteca > Mi música subes tus propias canciones: suenan con la pantalla apagada y, con el icono de Cast, en tu bocina Google Home.")
                     }
                 },
                 confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Entendido", color = Green) } }
@@ -447,6 +504,7 @@ private fun HomeHeader(vm: MusicViewModel, goLibrary: () -> Unit, onSettings: ()
             Text(greeting(), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(subtitle, color = Color.Gray, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        CastButton()
         IconButton(onClick = onHelp) {
             Icon(Icons.Filled.HelpOutline, contentDescription = "Ayuda", tint = Color.White)
         }
@@ -809,8 +867,14 @@ private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit, onAdd: (S
 }
 
 @Composable
-private fun LibraryScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
+private fun LibraryScreen(
+    vm: MusicViewModel,
+    onAdd: (Song) -> Unit,
+    local: LocalPlayback,
+    playTracks: (List<Track>, Int) -> Unit
+) {
     var showFavorites by remember { mutableStateOf(false) }
+    var showMyMusic by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Playlist?>(null) }
     val openPlaylist = vm.openPlaylist
@@ -818,6 +882,7 @@ private fun LibraryScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
     when {
         openPlaylist != null -> PlaylistScreen(vm, openPlaylist, onAdd)
         showFavorites -> FavoritesScreen(vm, onAdd) { showFavorites = false }
+        showMyMusic -> MyMusicScreen(vm, local, playTracks) { showMyMusic = false }
         else -> Column(modifier = Modifier.fillMaxSize()) {
             ScreenTitle("Tu biblioteca")
             Row(
@@ -843,6 +908,15 @@ private fun LibraryScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
                         title = "Canciones que te gustan",
                         subtitle = "${vm.favorites.size} canciones",
                         onClick = { showFavorites = true }
+                    )
+                }
+                item {
+                    LibraryEntry(
+                        icon = Icons.Filled.MusicNote,
+                        cover = Brush.linearGradient(listOf(Color(0xFF00B09B), Color(0xFF96C93D))),
+                        title = "Mi música",
+                        subtitle = "Tus canciones · pantalla apagada y Google Home",
+                        onClick = { showMyMusic = true }
                     )
                 }
                 items(vm.playlists.size) { position ->
@@ -891,6 +965,272 @@ private fun LibraryScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     vm.deletePlaylist(playlist)
+                    toDelete = null
+                }) { Text("Borrar", color = Color(0xFFFF6B6B)) }
+            },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun CastButton() {
+    // Solo aparece cuando hay una bocina o Chromecast en tu red Wi-Fi.
+    AndroidView(
+        modifier = Modifier.size(48.dp),
+        factory = { ctx ->
+            MediaRouteButton(ctx).apply {
+                try {
+                    CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, this)
+                } catch (e: Exception) {
+                    visibility = View.GONE
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun LocalPlayerBar(
+    local: LocalPlayback,
+    onClose: () -> Unit,
+    onHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LaunchedEffect(local.active) {
+        while (local.active) {
+            local.refreshPosition()
+            delay(500)
+        }
+    }
+    var seeking by remember { mutableStateOf(false) }
+    var seekValue by remember { mutableFloatStateOf(0f) }
+    val total = maxOf(local.duration, 1L)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = NavHeight)
+            .onSizeChanged { onHeight(it.height) }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF28463A))
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Surface2),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Green)
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    local.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    if (local.casting) "Sonando en tu bocina" else local.artist.ifBlank { "Mi música" },
+                    color = if (local.casting) Green else Color.LightGray,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            CastButton()
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.White)
+            }
+        }
+        Slider(
+            value = if (seeking) seekValue else local.position.coerceIn(0L, total).toFloat(),
+            onValueChange = {
+                seeking = true
+                seekValue = it
+            },
+            onValueChangeFinished = {
+                local.seekTo(seekValue.toLong())
+                seeking = false
+            },
+            valueRange = 0f..total.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Surface2
+            ),
+            modifier = Modifier.fillMaxWidth().height(24.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(formatTime(local.position / 1000f), color = Color.LightGray, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { local.previous() }, enabled = local.hasPrevious) {
+                    Icon(
+                        Icons.Filled.SkipPrevious,
+                        contentDescription = "Anterior",
+                        tint = if (local.hasPrevious) Color.White else Color.DarkGray
+                    )
+                }
+                IconButton(
+                    onClick = { local.toggle() },
+                    modifier = Modifier.size(48.dp).background(Color.White, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (local.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (local.playing) "Pausar" else "Reproducir",
+                        tint = Color.Black,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                IconButton(onClick = { local.next() }, enabled = local.hasNext) {
+                    Icon(
+                        Icons.Filled.SkipNext,
+                        contentDescription = "Siguiente",
+                        tint = if (local.hasNext) Color.White else Color.DarkGray
+                    )
+                }
+            }
+            Text(formatTime(local.duration / 1000f), color = Color.LightGray, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun MyMusicScreen(
+    vm: MusicViewModel,
+    local: LocalPlayback,
+    playTracks: (List<Track>, Int) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(enabled = true) { onBack() }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { vm.loadTracks() }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.uploadTracks(context.contentResolver, uris)
+    }
+    var toDelete by remember { mutableStateOf<Track?>(null) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Volver", tint = Color.White)
+            }
+            Text(
+                "Mi música",
+                color = Color.White,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Text(
+                "${vm.tracks.size} canciones · suenan con la pantalla apagada y las puedes mandar a tu bocina con Cast",
+                color = Color.Gray,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { playTracks(vm.tracks, 0) },
+                    enabled = vm.tracks.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Color.Black),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Reproducir", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { picker.launch(arrayOf("audio/*")) },
+                    enabled = !vm.uploading,
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Green)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Subir música", color = Color.White)
+                }
+            }
+            if (vm.uploading) {
+                LinearProgressIndicator(
+                    color = Green,
+                    trackColor = Surface2,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                )
+                Text(
+                    "Subiendo… no cierres la app.",
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+                )
+            }
+        }
+        if (vm.tracks.isEmpty() && !vm.uploading) {
+            Text(
+                "Aún no tienes música. Toca «Subir música» y elige archivos de tu teléfono (MP3, M4A, WAV…, hasta 50 MB cada uno). Sube solo música que tengas derecho a escuchar.",
+                color = Color.Gray,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(vm.tracks, key = { _, track -> track.id }) { position, track ->
+                val isCurrent = local.mediaId == track.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { playTracks(vm.tracks, position) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(6.dp)).background(Surface2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = if (isCurrent) Green else Color.Gray)
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            track.title,
+                            color = if (isCurrent) Green else Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            track.artist.ifBlank { "Mi música" },
+                            color = Color.Gray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { toDelete = track }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Borrar canción", tint = Color.Gray)
+                    }
+                }
+            }
+        }
+    }
+
+    toDelete?.let { track ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("Borrar canción") },
+            text = { Text("¿Borrar «${track.title}» de tu música? El archivo se elimina de tu cuenta.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (local.mediaId == track.id) local.stop()
+                    vm.deleteTrack(track)
                     toDelete = null
                 }) { Text("Borrar", color = Color(0xFFFF6B6B)) }
             },

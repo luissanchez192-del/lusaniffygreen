@@ -43,7 +43,56 @@ data class PlaylistSongRow(
     val thumbnail: String
 )
 
+data class TrackRow(
+    val id: String,
+    val title: String,
+    val artist: String,
+    @SerializedName("storage_path") val storagePath: String,
+    @SerializedName("mime_type") val mimeType: String?
+)
+
+data class NewTrack(
+    val title: String,
+    val artist: String,
+    @SerializedName("storage_path") val storagePath: String,
+    @SerializedName("size_bytes") val sizeBytes: Long,
+    @SerializedName("mime_type") val mimeType: String
+)
+
+data class SignRequest(val expiresIn: Int, val paths: List<String>)
+
+data class SignedItem(val path: String?, val signedURL: String?, val error: String?)
+
 interface SupabaseApi {
+    @GET("rest/v1/tracks?select=id,title,artist,storage_path,mime_type&order=created_at.desc")
+    suspend fun tracks(@Header("Authorization") bearer: String): List<TrackRow>
+
+    @POST("rest/v1/tracks")
+    suspend fun addTrack(
+        @Header("Authorization") bearer: String,
+        @Body row: NewTrack,
+        @Header("Prefer") prefer: String = "return=minimal"
+    ): Response<Unit>
+
+    @DELETE("rest/v1/tracks")
+    suspend fun deleteTrack(
+        @Header("Authorization") bearer: String,
+        @Query("id") idFilter: String
+    ): Response<Unit>
+
+    // Devuelve enlaces temporales para escuchar archivos del bucket privado "music".
+    @POST("storage/v1/object/sign/music")
+    suspend fun signUrls(
+        @Header("Authorization") bearer: String,
+        @Body body: SignRequest
+    ): List<SignedItem>
+
+    @DELETE("storage/v1/object/music/{path}")
+    suspend fun deleteObject(
+        @Header("Authorization") bearer: String,
+        @retrofit2.http.Path("path", encoded = true) path: String
+    ): Response<Unit>
+
     @GET("rest/v1/playlists?select=id,name&order=created_at.desc")
     suspend fun playlists(@Header("Authorization") bearer: String): List<PlaylistRow>
 
