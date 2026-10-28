@@ -172,7 +172,7 @@ internal fun DiscoverHome(
     onSettings: () -> Unit,
     onHelp: () -> Unit
 ) {
-    LaunchedEffect(Unit) { vm.loadTrending() }
+    LaunchedEffect(Unit) { vm.loadHot() }
     val initial = vm.session?.email?.firstOrNull()?.uppercase() ?: "L"
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -211,7 +211,7 @@ internal fun DiscoverHome(
                         .padding(end = 12.dp)
                         .clip(RoundedCornerShape(50))
                         .background(BrandBrush)
-                        .clickable(enabled = vm.trending.isNotEmpty()) { onPlay(vm.trending.shuffled(), 0) }
+                        .clickable(enabled = vm.hot.isNotEmpty()) { onPlay(vm.hot.shuffled(), 0) }
                         .padding(horizontal = 22.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -225,28 +225,28 @@ internal fun DiscoverHome(
         item { SectionHeader("Tendencias de la semana") }
         item {
             when {
-                vm.trendingLoading && vm.trending.isEmpty() -> Box(
+                vm.hotLoading && vm.hot.isEmpty() -> Box(
                     modifier = Modifier.fillMaxWidth().height(180.dp),
                     contentAlignment = Alignment.Center
                 ) { CircularProgressIndicator(color = Neon) }
 
-                vm.trending.isEmpty() -> Text(
-                    vm.trendingError ?: "No hay música por ahora.",
+                vm.hot.isEmpty() -> Text(
+                    vm.hotError ?: "No hay música por ahora.",
                     color = Color.LightGray,
                     modifier = Modifier
                         .padding(horizontal = 20.dp)
-                        .clickable { vm.loadTrending(force = true) }
+                        .clickable { vm.loadHot(force = true) }
                 )
 
                 else -> LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    itemsIndexed(vm.trending, key = { _, t -> t.id }) { position, track ->
+                    itemsIndexed(vm.hot, key = { _, t -> t.id }) { position, track ->
                         Column(
                             modifier = Modifier
                                 .width(150.dp)
-                                .clickable { onPlay(vm.trending, position) }
+                                .clickable { onPlay(vm.hot, position) }
                         ) {
                             Art(track.artwork, Modifier.size(150.dp))
                             Spacer(modifier = Modifier.height(8.dp))

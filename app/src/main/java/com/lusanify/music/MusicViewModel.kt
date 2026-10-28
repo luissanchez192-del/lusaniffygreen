@@ -301,11 +301,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var onlineError by mutableStateOf<String?>(null)
         private set
-    var trending by mutableStateOf<List<OnlineTrack>>(emptyList())
+    var hot by mutableStateOf<List<OnlineTrack>>(emptyList())
         private set
-    var trendingLoading by mutableStateOf(false)
+    var hotLoading by mutableStateOf(false)
         private set
-    var trendingError by mutableStateOf<String?>(null)
+    var hotError by mutableStateOf<String?>(null)
         private set
 
     fun searchOnline(text: String = onlineQuery) {
@@ -333,18 +333,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         onlineError = null
     }
 
-    fun loadTrending(force: Boolean = false) {
-        if (trendingLoading || (!force && trending.isNotEmpty())) return
+    fun loadHot(force: Boolean = false) {
+        if (hotLoading || (!force && hot.isNotEmpty())) return
         viewModelScope.launch {
-            trendingLoading = true
-            trendingError = null
+            hotLoading = true
+            hotError = null
             try {
-                trending = OnlineMusic.trending()
-                if (trending.isEmpty()) trendingError = "No hay tendencias por ahora."
+                hot = OnlineMusic.trending()
+                if (hot.isEmpty()) hotError = "No hay tendencias por ahora."
             } catch (e: Exception) {
-                trendingError = "No se pudo cargar la música. Toca para reintentar."
+                hotError = "No se pudo cargar la música. Toca para reintentar."
             } finally {
-                trendingLoading = false
+                hotLoading = false
             }
         }
     }
