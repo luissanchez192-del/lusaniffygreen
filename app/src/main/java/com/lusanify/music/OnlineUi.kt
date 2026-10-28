@@ -1,0 +1,785 @@
+package com.lusanify.music
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import java.util.Calendar
+
+// ---------- Paleta nueva: fondo casi negro azulado y acentos neón ----------
+internal val Ink = Color(0xFF0A0A12)
+internal val PanelColor = Color(0xFF15151F)
+internal val PanelHigh = Color(0xFF1F1F2C)
+internal val Neon = Color(0xFF22E06B)
+internal val Cyan = Color(0xFF00D4FF)
+internal val Violet = Color(0xFF8B5CF6)
+internal val Pink = Color(0xFFFF4D8D)
+private val BrandBrush = Brush.linearGradient(listOf(Neon, Cyan))
+
+private data class Genre(val label: String, val query: String, val a: Color, val b: Color)
+
+private val genres = listOf(
+    Genre("Electrónica", "electronic", Violet, Cyan),
+    Genre("Hip hop", "hip hop", Pink, Color(0xFFFF9A3D)),
+    Genre("Lo-fi", "lofi", Color(0xFF3B82F6), Cyan),
+    Genre("Rock", "rock", Color(0xFFEF4444), Color(0xFF7F1D1D)),
+    Genre("Pop", "pop", Pink, Violet),
+    Genre("Latino", "latin", Color(0xFFF59E0B), Pink),
+    Genre("Jazz", "jazz", Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
+    Genre("Ambient", "ambient", Neon, Color(0xFF0E7490))
+)
+
+private fun clock(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(total / 60, total % 60)
+}
+
+private fun hello(): String {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    return when {
+        hour < 12 -> "Buenos días"
+        hour < 19 -> "Buenas tardes"
+        else -> "Buenas noches"
+    }
+}
+
+// Carátula con degradado de respaldo mientras carga o si el tema no trae imagen.
+@Composable
+internal fun Art(url: String, modifier: Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(Violet, Neon.copy(alpha = 0.7f)))),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+        if (url.isNotBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text,
+        color = Color.White,
+        fontSize = 22.sp,
+        fontWeight = FontWeight.ExtraBold,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
+    )
+}
+
+@Composable
+private fun ProviderBadge(name: String) {
+    val color = if (name == OnlineMusic.JAMENDO) Pink else Cyan
+    Text(
+        name,
+        color = color,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .border(BorderStroke(1.dp, color.copy(alpha = 0.7f)), RoundedCornerShape(50))
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+    )
+}
+
+// =====================  Inicio  =====================
+
+@Composable
+internal fun DiscoverHome(
+    vm: MusicViewModel,
+    onPlay: (List<OnlineTrack>, Int) -> Unit,
+    onGenre: (String) -> Unit,
+    goLibrary: () -> Unit,
+    onSettings: () -> Unit,
+    onHelp: () -> Unit
+) {
+    LaunchedEffect(Unit) { vm.loadTrending() }
+    val initial = vm.session?.email?.firstOrNull()?.uppercase() ?: "L"
+
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Violet.copy(alpha = 0.40f), Ink)))
+                    .padding(start = 20.dp, end = 8.dp, top = 20.dp, bottom = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(BrandBrush),
+                        contentAlignment = Alignment.Center
+                    ) { Text(initial, color = Color.Black, fontWeight = FontWeight.Black) }
+                    Spacer(modifier = Modifier.weight(1f))
+                    CastButton()
+                    IconButton(onClick = onHelp) {
+                        Icon(Icons.Filled.HelpOutline, contentDescription = "Ayuda", tint = Color.White)
+                    }
+                    IconButton(onClick = onSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Ajustes", tint = Color.White)
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(hello(), color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp)
+                Text(
+                    "¿Qué suena hoy?",
+                    color = Color.White,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .padding(end = 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(BrandBrush)
+                        .clickable(enabled = vm.trending.isNotEmpty()) { onPlay(vm.trending.shuffled(), 0) }
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Mezcla del día", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item { SectionHeader("Tendencias de la semana") }
+        item {
+            when {
+                vm.trendingLoading && vm.trending.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                    contentAlignment = Alignment.Center
+                ) { CircularProgressIndicator(color = Neon) }
+
+                vm.trending.isEmpty() -> Text(
+                    vm.trendingError ?: "No hay música por ahora.",
+                    color = Color.LightGray,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .clickable { vm.loadTrending(force = true) }
+                )
+
+                else -> LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    itemsIndexed(vm.trending, key = { _, t -> t.id }) { position, track ->
+                        Column(
+                            modifier = Modifier
+                                .width(150.dp)
+                                .clickable { onPlay(vm.trending, position) }
+                        ) {
+                            Art(track.artwork, Modifier.size(150.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                track.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                track.artist,
+                                color = Color.Gray,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item { SectionHeader("Explora por género") }
+        items(genres.chunked(2).size) { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                genres.chunked(2)[row].forEach { genre ->
+                    GenreTile(genre, Modifier.weight(1f)) { onGenre(genre.query) }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 20.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PanelColor)
+                    .clickable { goLibrary() }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Neon)
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
+                    Text("Tu biblioteca", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Me gusta, playlists y Mi música", color = Color.Gray, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenreTile(genre: Genre, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(76.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(genre.a, genre.b)))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        contentAlignment = Alignment.BottomStart
+    ) {
+        Text(genre.label, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+    }
+}
+
+// =====================  Buscar  =====================
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Brush.linearGradient(listOf(Neon, Cyan)) else Brush.linearGradient(listOf(PanelHigh, PanelHigh)))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.Black else Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+internal fun SearchHub(
+    vm: MusicViewModel,
+    local: LocalPlayback,
+    videosMode: Boolean,
+    onMode: (Boolean) -> Unit,
+    onPlay: (List<OnlineTrack>, Int) -> Unit,
+    onGenre: (String) -> Unit,
+    videos: @Composable () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            "Buscar",
+            color = Color.White,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Black,
+            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 12.dp)
+        )
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ModeChip("Música", !videosMode) { onMode(false) }
+            ModeChip("Ver video oficial", videosMode) { onMode(true) }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        if (videosMode) {
+            videos()
+        } else {
+            MusicSearch(vm, local, onPlay, onGenre)
+        }
+    }
+}
+
+@Composable
+private fun MusicSearch(
+    vm: MusicViewModel,
+    local: LocalPlayback,
+    onPlay: (List<OnlineTrack>, Int) -> Unit,
+    onGenre: (String) -> Unit
+) {
+    val focus = LocalFocusManager.current
+    OutlinedTextField(
+        value = vm.onlineQuery,
+        onValueChange = { vm.onlineQuery = it },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        placeholder = { Text("Canciones, artistas o géneros") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (vm.onlineQuery.isNotEmpty()) {
+                IconButton(onClick = { vm.clearOnlineSearch() }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Borrar")
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = {
+            vm.searchOnline()
+            focus.clearFocus()
+        }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = PanelColor,
+            unfocusedContainerColor = PanelColor,
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            cursorColor = Neon,
+            focusedBorderColor = Neon,
+            unfocusedBorderColor = Color.Transparent,
+            focusedPlaceholderColor = Color.Gray,
+            unfocusedPlaceholderColor = Color.Gray,
+            focusedLeadingIconColor = Neon,
+            unfocusedLeadingIconColor = Color.Gray,
+            focusedTrailingIconColor = Color.White,
+            unfocusedTrailingIconColor = Color.White
+        )
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    when {
+        vm.onlineLoading -> Box(
+            modifier = Modifier.fillMaxWidth().padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) { CircularProgressIndicator(color = Neon) }
+
+        vm.onlineError != null -> Text(
+            vm.onlineError.orEmpty(),
+            color = Color.White,
+            modifier = Modifier.padding(20.dp)
+        )
+
+        vm.onlineResults.isNotEmpty() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(vm.onlineResults, key = { _, t -> t.id }) { position, track ->
+                OnlineRow(
+                    track = track,
+                    active = local.mediaId == track.id,
+                    playing = local.playing,
+                    onClick = { onPlay(vm.onlineResults, position) },
+                    onVideo = { vm.playOfficialVideo(track.title, track.artist) }
+                )
+            }
+        }
+
+        else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item { SectionHeader("Explora por género") }
+            items(genres.chunked(2).size) { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    genres.chunked(2)[row].forEach { genre ->
+                        GenreTile(genre, Modifier.weight(1f)) { onGenre(genre.query) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineRow(
+    track: OnlineTrack,
+    active: Boolean,
+    playing: Boolean,
+    onClick: () -> Unit,
+    onVideo: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Art(track.artwork, Modifier.size(56.dp), RoundedCornerShape(10.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                track.title,
+                color = if (active) Neon else Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProviderBadge(track.provider)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    track.artist,
+                    color = Color.Gray,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (active && playing) {
+            Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = Neon)
+        } else if (track.durationSec > 0) {
+            Text(clock(track.durationSec * 1000L), color = Color.Gray, fontSize = 12.sp)
+        }
+        IconButton(onClick = onVideo) {
+            Icon(Icons.Filled.OndemandVideo, contentDescription = "Ver video oficial", tint = Color.Gray)
+        }
+    }
+}
+
+// =====================  Reproductor  =====================
+
+@Composable
+internal fun MiniPlayer(
+    local: LocalPlayback,
+    bottomPadding: Dp,
+    onExpand: () -> Unit,
+    onClose: () -> Unit,
+    onHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val total = maxOf(local.duration, 1L)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = bottomPadding)
+            .onSizeChanged { onHeight(it.height) }
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(PanelHigh)
+            .border(BorderStroke(1.dp, Brush.linearGradient(listOf(Neon.copy(alpha = 0.6f), Violet.copy(alpha = 0.6f)))), RoundedCornerShape(18.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onExpand)
+                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Art(local.artwork, Modifier.size(46.dp), CircleShape)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    local.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    if (local.casting) "Sonando en tu bocina" else local.artist.ifBlank { local.source },
+                    color = if (local.casting) Neon else Color.LightGray,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = { local.toggle() }) {
+                Icon(
+                    imageVector = if (local.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (local.playing) "Pausar" else "Reproducir",
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.Gray)
+            }
+        }
+        LinearProgressIndicator(
+            progress = { (local.position.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+            color = Neon,
+            trackColor = Color.Transparent,
+            modifier = Modifier.fillMaxWidth().height(3.dp)
+        )
+    }
+}
+
+@Composable
+private fun Vinyl(artwork: String, angle: () -> Float, modifier: Modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        // Resplandor fijo detrás del disco.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.radialGradient(listOf(Violet.copy(alpha = 0.45f), Color.Transparent)))
+        )
+        Box(
+            modifier = Modifier.fillMaxSize(0.94f).graphicsLayer { rotationZ = angle() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = size.minDimension / 2
+                drawCircle(Color(0xFF060609), radius = r)
+                var ring = r * 0.96f
+                while (ring > r * 0.42f) {
+                    drawCircle(Color.White.copy(alpha = 0.055f), radius = ring, style = Stroke(width = 1.4f))
+                    ring -= r * 0.045f
+                }
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.16f),
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.12f),
+                            Color.Transparent
+                        )
+                    ),
+                    radius = r
+                )
+                drawCircle(Color.White.copy(alpha = 0.10f), radius = r, style = Stroke(width = 3f))
+            }
+            Art(artwork, Modifier.fillMaxSize(0.38f), CircleShape)
+            Box(modifier = Modifier.size(14.dp).clip(CircleShape).background(Ink))
+        }
+    }
+}
+
+@Composable
+internal fun NowPlayingScreen(
+    local: LocalPlayback,
+    onCollapse: () -> Unit,
+    onClose: () -> Unit,
+    onVideo: () -> Unit
+) {
+    // El disco gira solo mientras suena y se detiene suavemente en pausa.
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(local.playing) {
+        if (local.playing) {
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                angle = (angle + (now - last) / 1_000_000_000f * 48f) % 360f
+                last = now
+            }
+        }
+    }
+    var seeking by remember { mutableStateOf(false) }
+    var seekValue by remember { mutableFloatStateOf(0f) }
+    val total = maxOf(local.duration, 1L)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF2A1B5E), Ink, Ink)))
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onCollapse) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Minimizar", tint = Color.White, modifier = Modifier.size(32.dp))
+            }
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("REPRODUCIENDO DESDE", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(local.source.ifBlank { "Mi música" }, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            CastButton()
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        Vinyl(
+            artwork = local.artwork,
+            angle = { angle },
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            local.title,
+            color = Color.White,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            if (local.casting) "Sonando en tu bocina" else local.artist,
+            color = if (local.casting) Neon else Color.LightGray,
+            fontSize = 16.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Slider(
+            value = if (seeking) seekValue else local.position.coerceIn(0L, total).toFloat(),
+            onValueChange = {
+                seeking = true
+                seekValue = it
+            },
+            onValueChangeFinished = {
+                local.seekTo(seekValue.toLong())
+                seeking = false
+            },
+            valueRange = 0f..total.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Neon,
+                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(clock(local.position), color = Color.LightGray, fontSize = 12.sp)
+            Text(clock(local.duration), color = Color.LightGray, fontSize = 12.sp)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { local.previous() }, enabled = local.hasPrevious, modifier = Modifier.size(56.dp)) {
+                Icon(
+                    Icons.Filled.SkipPrevious,
+                    contentDescription = "Anterior",
+                    tint = if (local.hasPrevious) Color.White else Color.DarkGray,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(BrandBrush)
+                    .clickable { local.toggle() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (local.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (local.playing) "Pausar" else "Reproducir",
+                    tint = Color.Black,
+                    modifier = Modifier.size(44.dp)
+                )
+            }
+            IconButton(onClick = { local.next() }, enabled = local.hasNext, modifier = Modifier.size(56.dp)) {
+                Icon(
+                    Icons.Filled.SkipNext,
+                    contentDescription = "Siguiente",
+                    tint = if (local.hasNext) Color.White else Color.DarkGray,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (local.source == OnlineMusic.AUDIUS || local.source == OnlineMusic.JAMENDO) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .background(PanelHigh)
+                        .clickable(onClick = onVideo)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.OndemandVideo, contentDescription = null, tint = Color.White)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ver video oficial", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(50))
+                    .background(PanelHigh)
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Cerrar", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}

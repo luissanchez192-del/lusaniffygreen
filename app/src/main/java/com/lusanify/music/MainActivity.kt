@@ -92,7 +92,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Green = Color(0xFF1DB954)
-private val Background = Color(0xFF121212)
+private val Background = Color(0xFF0A0A12)
 private val Surface1 = Color(0xFF181818)
 private val Surface2 = Color(0xFF282828)
 
@@ -150,6 +150,8 @@ private fun MainScaffold(vm: MusicViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var localBarPx by remember { mutableIntStateOf(0) }
+    var nowPlaying by remember { mutableStateOf(false) }
+    var videosMode by remember { mutableStateOf(false) }
 
     // Música propia: suena en segundo plano y se puede mandar a una bocina con Cast.
     val local = remember { LocalPlayback(context.applicationContext) }
@@ -163,19 +165,31 @@ private fun MainScaffold(vm: MusicViewModel) {
     LaunchedEffect(vm.current?.youtubeId) {
         if (vm.current != null) local.stop()
     }
-    val playTracks: (List<Track>, Int) -> Unit = { list, start ->
-        scope.launch {
-            if (Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            vm.prepareQueue(list, start)?.let { (items, startIndex) ->
-                vm.closePlayer()
-                local.playQueue(items, startIndex)
-            }
+    // Reproduce una cola en el servicio de segundo plano (permiso de notificación en Android 13+).
+    val playMedia: (List<androidx.media3.common.MediaItem>, Int) -> Unit = { items, startIndex ->
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        vm.closePlayer()
+        local.playQueue(items, startIndex)
+        nowPlaying = true
+    }
+    val playTracks: (List<Track>, Int) -> Unit = { list, start ->
+        scope.launch { vm.prepareQueue(list, start)?.let { (items, i) -> playMedia(items, i) } }
+    }
+    val playOnline: (List<OnlineTrack>, Int) -> Unit = { list, start ->
+        scope.launch { vm.prepareOnline(list, start)?.let { (items, i) -> playMedia(items, i) } }
+    }
+    // La posición avanza mientras haya música propia o en línea cargada.
+    LaunchedEffect(local.active) {
+        while (local.active) {
+            local.refreshPosition()
+            delay(500)
+        }
+        nowPlaying = false
     }
 
     LaunchedEffect(Unit) { InterstitialManager.load(context) }
@@ -208,6 +222,12 @@ private fun MainScaffold(vm: MusicViewModel) {
     val pickCategory: (String) -> Unit = { query ->
         vm.query = query
         vm.search()
+        videosMode = true
+        tab = 1
+    }
+    val pickGenre: (String) -> Unit = { genre ->
+        vm.searchOnline(genre)
+        videosMode = false
         tab = 1
     }
 
@@ -235,15 +255,22 @@ private fun MainScaffold(vm: MusicViewModel) {
                     .background(Background)
             ) {
                 when (tab) {
-                    0 -> HomeScreen(
+                    0 -> DiscoverHome(
                         vm = vm,
-                        onPick = pickCategory,
+                        onPlay = playOnline,
+                        onGenre = pickGenre,
                         goLibrary = { tab = 2 },
                         onSettings = { showSettings = true },
-                        onHelp = { showHelp = true },
-                        onCreatePlaylist = { showCreate = true }
+                        onHelp = { showHelp = true }
                     )
-                    1 -> SearchScreen(vm, pickCategory, onAdd)
+                    1 -> SearchHub(
+                        vm = vm,
+                        local = local,
+                        videosMode = videosMode,
+                        onMode = { videosMode = it },
+                        onPlay = playOnline,
+                        onGenre = pickGenre
+                    ) { SearchScreen(vm, pickCategory, onAdd) }
                     2 -> LibraryScreen(vm, onAdd, local, playTracks)
                     else -> FeedScreen(vm, onAdd)
                 }
@@ -265,11 +292,26 @@ private fun MainScaffold(vm: MusicViewModel) {
         }
 
         if (local.active && vm.current == null) {
-            LocalPlayerBar(
+            MiniPlayer(
                 local = local,
+                bottomPadding = NavHeight,
+                onExpand = { nowPlaying = true },
                 onClose = { local.stop() },
                 onHeight = { localBarPx = it },
                 modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        if (nowPlaying && local.active && vm.current == null) {
+            BackHandler(enabled = true) { nowPlaying = false }
+            NowPlayingScreen(
+                local = local,
+                onCollapse = { nowPlaying = false },
+                onClose = { local.stop() },
+                onVideo = {
+                    nowPlaying = false
+                    vm.playOfficialVideo(local.title, local.artist)
+                }
             )
         }
 
@@ -798,12 +840,11 @@ private fun FeedScreen(vm: MusicViewModel, onAdd: (Song) -> Unit) {
 private fun SearchScreen(vm: MusicViewModel, onPick: (String) -> Unit, onAdd: (Song) -> Unit) {
     val focus = LocalFocusManager.current
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenTitle("Buscar")
         OutlinedTextField(
             value = vm.query,
             onValueChange = { vm.query = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("¿Qué quieres escuchar?") },
+            placeholder = { Text("Busca el video oficial de una canción") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (vm.query.isNotEmpty()) {
@@ -974,7 +1015,7 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun CastButton() {
+internal fun CastButton() {
     // Solo aparece cuando hay una bocina o Chromecast en tu red Wi-Fi.
     AndroidView(
         modifier = Modifier.size(48.dp),
@@ -988,121 +1029,6 @@ private fun CastButton() {
             }
         }
     )
-}
-
-@Composable
-private fun LocalPlayerBar(
-    local: LocalPlayback,
-    onClose: () -> Unit,
-    onHeight: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LaunchedEffect(local.active) {
-        while (local.active) {
-            local.refreshPosition()
-            delay(500)
-        }
-    }
-    var seeking by remember { mutableStateOf(false) }
-    var seekValue by remember { mutableFloatStateOf(0f) }
-    val total = maxOf(local.duration, 1L)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(bottom = NavHeight)
-            .onSizeChanged { onHeight(it.height) }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF28463A))
-            .padding(horizontal = 8.dp, vertical = 8.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Surface2),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Green)
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    local.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    if (local.casting) "Sonando en tu bocina" else local.artist.ifBlank { "Mi música" },
-                    color = if (local.casting) Green else Color.LightGray,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            CastButton()
-            IconButton(onClick = onClose) {
-                Icon(Icons.Filled.Close, contentDescription = "Cerrar reproductor", tint = Color.White)
-            }
-        }
-        Slider(
-            value = if (seeking) seekValue else local.position.coerceIn(0L, total).toFloat(),
-            onValueChange = {
-                seeking = true
-                seekValue = it
-            },
-            onValueChangeFinished = {
-                local.seekTo(seekValue.toLong())
-                seeking = false
-            },
-            valueRange = 0f..total.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Surface2
-            ),
-            modifier = Modifier.fillMaxWidth().height(24.dp)
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(formatTime(local.position / 1000f), color = Color.LightGray, fontSize = 12.sp)
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { local.previous() }, enabled = local.hasPrevious) {
-                    Icon(
-                        Icons.Filled.SkipPrevious,
-                        contentDescription = "Anterior",
-                        tint = if (local.hasPrevious) Color.White else Color.DarkGray
-                    )
-                }
-                IconButton(
-                    onClick = { local.toggle() },
-                    modifier = Modifier.size(48.dp).background(Color.White, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = if (local.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (local.playing) "Pausar" else "Reproducir",
-                        tint = Color.Black,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-                IconButton(onClick = { local.next() }, enabled = local.hasNext) {
-                    Icon(
-                        Icons.Filled.SkipNext,
-                        contentDescription = "Siguiente",
-                        tint = if (local.hasNext) Color.White else Color.DarkGray
-                    )
-                }
-            }
-            Text(formatTime(local.duration / 1000f), color = Color.LightGray, fontSize = 12.sp)
-        }
-    }
 }
 
 @Composable

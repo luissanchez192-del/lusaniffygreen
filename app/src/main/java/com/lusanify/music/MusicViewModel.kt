@@ -15,6 +15,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -287,6 +290,105 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         query = ""
         results = emptyList()
         error = null
+    }
+
+    // =====================  Música en línea (Audius + Jamendo)  =====================
+
+    var onlineQuery by mutableStateOf("")
+    var onlineResults by mutableStateOf<List<OnlineTrack>>(emptyList())
+        private set
+    var onlineLoading by mutableStateOf(false)
+        private set
+    var onlineError by mutableStateOf<String?>(null)
+        private set
+    var trending by mutableStateOf<List<OnlineTrack>>(emptyList())
+        private set
+    var trendingLoading by mutableStateOf(false)
+        private set
+    var trendingError by mutableStateOf<String?>(null)
+        private set
+
+    fun searchOnline(text: String = onlineQuery) {
+        val q = text.trim()
+        if (q.isEmpty()) return
+        onlineQuery = q
+        viewModelScope.launch {
+            onlineLoading = true
+            onlineError = null
+            try {
+                onlineResults = OnlineMusic.search(q)
+                if (onlineResults.isEmpty()) onlineError = "Sin resultados para \"$q\"."
+            } catch (e: Exception) {
+                onlineResults = emptyList()
+                onlineError = "No se pudo conectar con Audius. Revisa tu internet e intenta de nuevo."
+            } finally {
+                onlineLoading = false
+            }
+        }
+    }
+
+    fun clearOnlineSearch() {
+        onlineQuery = ""
+        onlineResults = emptyList()
+        onlineError = null
+    }
+
+    fun loadTrending(force: Boolean = false) {
+        if (trendingLoading || (!force && trending.isNotEmpty())) return
+        viewModelScope.launch {
+            trendingLoading = true
+            trendingError = null
+            try {
+                trending = OnlineMusic.trending()
+                if (trending.isEmpty()) trendingError = "No hay tendencias por ahora."
+            } catch (e: Exception) {
+                trendingError = "No se pudo cargar la música. Toca para reintentar."
+            } finally {
+                trendingLoading = false
+            }
+        }
+    }
+
+    // Convierte canciones en línea en una cola para el reproductor en segundo plano.
+    suspend fun prepareOnline(list: List<OnlineTrack>, start: Int): Pair<List<MediaItem>, Int>? {
+        return try {
+            val urls = coroutineScope { list.map { t -> async { OnlineMusic.resolveStream(t) } }.awaitAll() }
+            val items = list.mapIndexed { i, t ->
+                val meta = MediaMetadata.Builder()
+                    .setTitle(t.title)
+                    .setArtist(t.artist)
+                    .setAlbumTitle(t.provider)
+                if (t.artwork.isNotBlank()) meta.setArtworkUri(Uri.parse(t.artwork))
+                MediaItem.Builder()
+                    .setMediaId(t.id)
+                    .setUri(urls[i])
+                    // Cast necesita saber el tipo de archivo.
+                    .setMimeType("audio/mpeg")
+                    .setMediaMetadata(meta.build())
+                    .build()
+            }
+            if (items.isEmpty()) null else items to start.coerceIn(0, items.lastIndex)
+        } catch (e: Exception) {
+            notice = "No se pudo preparar la reproducción."
+            null
+        }
+    }
+
+    // "Ver video oficial": busca el video en YouTube y lo abre con su reproductor oficial.
+    fun playOfficialVideo(title: String, artist: String) {
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            notice = "Falta la clave de YouTube para ver videos."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val response = YouTubeClient.api.search("$artist $title official video", BuildConfig.YOUTUBE_API_KEY)
+                val songs = response.items.mapNotNull { it.toSong() }.distinctBy { it.youtubeId }
+                if (songs.isEmpty()) notice = "No encontré el video oficial." else play(songs, 0)
+            } catch (e: Exception) {
+                notice = "No se pudo abrir el video de YouTube."
+            }
+        }
     }
 
     // =====================  Reproducción  =====================

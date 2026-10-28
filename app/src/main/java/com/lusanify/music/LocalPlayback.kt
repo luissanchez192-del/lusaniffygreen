@@ -33,6 +33,11 @@ class LocalPlayback(private val context: Context) {
         private set
     var mediaId by mutableStateOf<String?>(null)
         private set
+    var artwork by mutableStateOf("")
+        private set
+    // De dónde viene la canción: Audius, Jamendo o Mi música.
+    var source by mutableStateOf("")
+        private set
     var position by mutableStateOf(0L)
         private set
     var duration by mutableStateOf(0L)
@@ -84,6 +89,8 @@ class LocalPlayback(private val context: Context) {
         title = item?.mediaMetadata?.title?.toString().orEmpty()
         artist = item?.mediaMetadata?.artist?.toString().orEmpty()
         mediaId = item?.mediaId
+        artwork = item?.mediaMetadata?.artworkUri?.toString().orEmpty()
+        source = item?.mediaMetadata?.albumTitle?.toString().orEmpty()
         duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
         position = player.currentPosition.coerceAtLeast(0L)
         hasNext = player.hasNextMediaItem()

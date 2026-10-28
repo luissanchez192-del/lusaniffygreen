@@ -27,6 +27,7 @@ jobs:
       - name: Build debug APK
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: |
           set -o pipefail
           gradle assembleDebug --stacktrace 2>&1 | tee build.log

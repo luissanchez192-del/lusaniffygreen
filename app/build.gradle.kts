@@ -14,6 +14,14 @@ val youtubeApiKey: String = System.getenv("YOUTUBE_API_KEY")?.takeIf { it.isNotB
     }
     ?: ""
 
+// Clave gratuita de Jamendo (developer.jamendo.com). Sin ella solo se usa Audius.
+val jamendoClientId: String = System.getenv("JAMENDO_CLIENT_ID")?.takeIf { it.isNotBlank() }
+    ?: rootProject.file("local.properties").takeIf { it.exists() }?.let { propsFile ->
+        Properties().apply { propsFile.inputStream().use { load(it) } }
+            .getProperty("JAMENDO_CLIENT_ID")
+    }
+    ?: ""
+
 android {
     namespace = "com.lusanify.music"
     compileSdk = 34
@@ -24,6 +32,7 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
+        buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
         // Datos públicos de Supabase (la clave publishable está pensada para ir en la app).
         buildConfigField("String", "SUPABASE_URL", "\"https://ibrlwhyrialnhbhpzdra.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AJDpbVXLh65T7hWi4id96w_l2g_bLWa\"")
