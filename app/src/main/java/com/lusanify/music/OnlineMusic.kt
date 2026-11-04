@@ -28,13 +28,14 @@ private data class AudiusTrack(
     val id: String? = null,
     val title: String? = null,
     val duration: Int? = null,
-    val artwork: Map<String, String>? = null,
+    val artwork: Map<String, Any?>? = null,
     val user: AudiusUser? = null,
     @SerializedName("is_streamable") val isStreamable: Boolean? = null
 )
 private data class AudiusUser(val name: String? = null)
 
-private data class JamendoList(val results: List<JamendoTrack>? = null)
+private data class JamendoHeaders(val status: String? = null, @SerializedName("error_message") val errorMessage: String? = null, val code: Any? = null)
+private data class JamendoList(val headers: JamendoHeaders? = null, val results: List<JamendoTrack>? = null)
 private data class JamendoTrack(
     val id: String? = null,
     val name: String? = null,
@@ -100,7 +101,9 @@ object OnlineMusic {
                         provider = AUDIUS,
                         title = t.title.orEmpty().ifBlank { "Sin título" },
                         artist = t.user?.name.orEmpty().ifBlank { "Artista Audius" },
-                        artwork = art?.get("480x480") ?: art?.get("1000x1000") ?: art?.get("150x150").orEmpty(),
+                        artwork = (art?.get("480x480") as? String)
+                            ?: (art?.get("1000x1000") as? String)
+                            ?: (art?.get("150x150") as? String).orEmpty(),
                         streamUrl = audiusUrl(host, "/v1/tracks/$id/stream", emptyMap()),
                         durationSec = t.duration ?: 0
                     )
@@ -136,7 +139,12 @@ object OnlineMusic {
             .addQueryParameter("imagesize", "400")
         params.forEach { (k, v) -> builder.addQueryParameter(k, v) }
         val body = get(builder.build().toString())
-        return gson.fromJson(body, JamendoList::class.java)?.results.orEmpty().mapNotNull { t ->
+        val parsed = gson.fromJson(body, JamendoList::class.java)
+        val head = parsed?.headers
+        if (head != null && head.status == "failed") {
+            throw IOException("rechazado (${head.errorMessage ?: head.code ?: "sin detalle"})")
+        }
+        return parsed?.results.orEmpty().mapNotNull { t ->
             val id = t.id ?: return@mapNotNull null
             val audio = t.audio?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             OnlineTrack(
