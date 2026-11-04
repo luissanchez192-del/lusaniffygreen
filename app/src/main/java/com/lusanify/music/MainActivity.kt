@@ -1746,7 +1746,13 @@ private fun AuthScreen(vm: MusicViewModel) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("Lusanify", color = Green, fontSize = 42.sp, fontWeight = FontWeight.Bold)
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.sonify_logo),
+            contentDescription = "Sonify",
+            modifier = Modifier.size(96.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text("SONIFY", color = Green, fontSize = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
         Text("Tu música, tu cuenta", color = Color.Gray)
         Spacer(modifier = Modifier.height(32.dp))
 

@@ -49,7 +49,7 @@ object OnlineMusic {
     const val AUDIUS = "Audius"
     const val JAMENDO = "Jamendo"
 
-    private const val APP_NAME = "lusanify"
+    private const val APP_NAME = "sonify"
     private val audiusHosts = listOf("https://api.audius.co", "https://discoveryprovider.audius.co")
     private val gson = Gson()
 
