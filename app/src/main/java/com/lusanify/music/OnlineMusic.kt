@@ -66,7 +66,11 @@ object OnlineMusic {
     val jamendoEnabled: Boolean get() = BuildConfig.JAMENDO_CLIENT_ID.isNotBlank()
 
     private fun get(url: String): String {
-        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        val builder = Request.Builder().url(url).header("Accept", "application/json")
+        if (url.contains("audius.co") && BuildConfig.AUDIUS_API_KEY.isNotBlank()) {
+            builder.header("Authorization", "Bearer ${BuildConfig.AUDIUS_API_KEY}")
+        }
+        val request = builder.build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             return response.body?.string().orEmpty()
@@ -162,9 +166,15 @@ object OnlineMusic {
         val j = async(Dispatchers.IO) { runCatching(jamendo) }
         val ra = a.await()
         val rj = j.await()
-        // Solo es error si Audius falló y Jamendo no aportó nada.
+        // Solo es error si Audius falló y Jamendo no aportó nada. Se explica el motivo de cada uno.
         if (ra.isFailure && rj.getOrNull().isNullOrEmpty()) {
-            throw (ra.exceptionOrNull() ?: IOException("Sin conexión"))
+            val audiusMsg = ra.exceptionOrNull()?.message ?: "sin respuesta"
+            val jamendoMsg = when {
+                !jamendoEnabled -> "sin clave"
+                rj.isFailure -> rj.exceptionOrNull()?.message ?: "sin respuesta"
+                else -> "sin resultados"
+            }
+            throw IOException("Audius: $audiusMsg · Jamendo: $jamendoMsg")
         }
         interleave(ra.getOrNull().orEmpty(), rj.getOrNull().orEmpty())
     }

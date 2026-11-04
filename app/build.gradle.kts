@@ -22,6 +22,14 @@ val jamendoClientId: String = System.getenv("JAMENDO_CLIENT_ID")?.takeIf { it.is
     }
     ?: ""
 
+// Clave de la API de Audius (api.audius.co/plans). Opcional: si falta, se intenta sin clave.
+val audiusApiKey: String = System.getenv("AUDIUS_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: rootProject.file("local.properties").takeIf { it.exists() }?.let { propsFile ->
+        Properties().apply { propsFile.inputStream().use { load(it) } }
+            .getProperty("AUDIUS_API_KEY")
+    }
+    ?: ""
+
 android {
     namespace = "com.lusanify.music"
     compileSdk = 34
@@ -33,6 +41,7 @@ android {
         versionName = "1.0"
         buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
+        buildConfigField("String", "AUDIUS_API_KEY", "\"$audiusApiKey\"")
         // Datos públicos de Supabase (la clave publishable está pensada para ir en la app).
         buildConfigField("String", "SUPABASE_URL", "\"https://ibrlwhyrialnhbhpzdra.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AJDpbVXLh65T7hWi4id96w_l2g_bLWa\"")

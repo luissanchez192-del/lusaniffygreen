@@ -320,7 +320,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 if (onlineResults.isEmpty()) onlineError = "Sin resultados para \"$q\"."
             } catch (e: Exception) {
                 onlineResults = emptyList()
-                onlineError = "No se pudo conectar con Audius. Revisa tu internet e intenta de nuevo."
+                onlineError = "No se pudo cargar la música (${e.message ?: "error"}). Revisa tu internet e intenta de nuevo."
             } finally {
                 onlineLoading = false
             }
