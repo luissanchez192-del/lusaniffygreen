@@ -376,6 +376,48 @@ internal fun SearchHub(
 }
 
 @Composable
+private fun StatusCard(title: String, detail: String, actionLabel: String?, onAction: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(PanelColor)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Neon, Cyan))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.Black)
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            title,
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            detail,
+            color = Color(0xFF9A9AAE),
+            fontSize = 12.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        if (actionLabel != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            ModeChip(actionLabel, selected = true, onClick = onAction)
+        }
+    }
+}
+
+@Composable
 private fun MusicSearch(
     vm: MusicViewModel,
     local: LocalPlayback,
@@ -426,10 +468,11 @@ private fun MusicSearch(
             contentAlignment = Alignment.Center
         ) { CircularProgressIndicator(color = Neon) }
 
-        vm.onlineError != null -> Text(
-            vm.onlineError.orEmpty(),
-            color = Color.White,
-            modifier = Modifier.padding(20.dp)
+        vm.onlineError != null -> StatusCard(
+            title = if (vm.onlineError.orEmpty().startsWith("Sin resultados")) "Nada por aquí" else "No pudimos cargar la música",
+            detail = vm.onlineError.orEmpty(),
+            actionLabel = if (vm.onlineError.orEmpty().startsWith("Sin resultados")) null else "Reintentar",
+            onAction = { vm.searchOnline() }
         )
 
         vm.onlineResults.isNotEmpty() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
