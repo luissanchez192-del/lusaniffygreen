@@ -115,6 +115,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MobileAds.initialize(this)
+        // Solo al abrir la app desde cero, no al girar la pantalla.
+        if (savedInstanceState == null) AppOpenManager.loadAndShow(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(

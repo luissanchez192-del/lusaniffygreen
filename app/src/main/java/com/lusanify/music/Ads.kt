@@ -21,6 +21,7 @@ import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.appopen.AppOpenAd
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 
@@ -28,6 +29,7 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 // propias unidades en admob.google.com y reemplazar estos valores.
 private const val BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
 private const val INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+private const val APP_OPEN_UNIT_ID = "ca-app-pub-3940256099942544/9257395921"
 
 // Anuncio de pantalla completa: como mínimo cada 5 canciones y nunca antes de 4 minutos desde el
 // anterior, para no interrumpir de más a quien está escuchando (política de AdMob).
@@ -106,5 +108,37 @@ object InterstitialManager {
         ad = null
         lastShownAt = System.currentTimeMillis()
         loaded.show(activity)
+    }
+}
+
+// Anuncio al abrir la app (formato "App Open" de AdMob, pensado justo para el arranque).
+// Sale una vez al abrir y como máximo cada 4 horas. El usuario puede cerrarlo: AdMob no permite
+// anuncios de arranque que no se puedan saltar.
+object AppOpenManager {
+    private const val MIN_MILLIS_BETWEEN = 4 * 60 * 60 * 1000L
+    private var loading = false
+
+    fun loadAndShow(activity: Activity) {
+        val prefs = activity.applicationContext.getSharedPreferences("ads", Context.MODE_PRIVATE)
+        val last = prefs.getLong("app_open_last", 0L)
+        if (System.currentTimeMillis() - last < MIN_MILLIS_BETWEEN || loading) return
+        loading = true
+        AppOpenAd.load(
+            activity.applicationContext,
+            APP_OPEN_UNIT_ID,
+            AdRequest.Builder().build(),
+            object : AppOpenAd.AppOpenAdLoadCallback() {
+                override fun onAdLoaded(loaded: AppOpenAd) {
+                    loading = false
+                    if (activity.isFinishing || activity.isDestroyed) return
+                    prefs.edit().putLong("app_open_last", System.currentTimeMillis()).apply()
+                    loaded.show(activity)
+                }
+
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                    loading = false
+                }
+            }
+        )
     }
 }
