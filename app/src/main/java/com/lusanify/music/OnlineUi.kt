@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +62,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -142,7 +144,8 @@ private fun SectionHeader(text: String) {
         text,
         color = Color.White,
         fontSize = 22.sp,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp)
     )
 }
@@ -315,7 +318,18 @@ private fun GenreTile(genre: Genre, modifier: Modifier, onClick: () -> Unit) {
             .padding(14.dp),
         contentAlignment = Alignment.BottomStart
     ) {
-        Text(genre.label, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+        // Nota musical grande y translúcida al fondo: da profundidad sin recargar el texto.
+        Icon(
+            Icons.Filled.MusicNote,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.22f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(52.dp)
+                .offset(x = 10.dp, y = (-6).dp)
+                .rotate(-14f)
+        )
+        Text(genre.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
     }
 }
 

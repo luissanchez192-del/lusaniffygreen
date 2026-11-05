@@ -411,7 +411,7 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
             selected = selected == 2,
             onClick = { onSelect(2) },
             icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = null) },
-            label = { Text("Tu biblioteca", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            label = { Text("Biblioteca", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             colors = colors
         )
         NavigationBarItem(
