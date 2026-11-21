@@ -163,8 +163,37 @@ private fun ProviderBadge(name: String) {
             .padding(horizontal = 6.dp, vertical = 1.dp)
     )
 }
+// =====================  Inicio estilo Meulify  =====================
 
-// =====================  Inicio  =====================
+@Composable
+private fun MeulifyQuickCard(
+    title: String,
+    subtitle: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(color.copy(alpha = 0.22f))
+            .border(BorderStroke(1.dp, color.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(color),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+            Text(subtitle, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
+        }
+    }
+}
 
 @Composable
 internal fun DiscoverHome(
@@ -179,6 +208,7 @@ internal fun DiscoverHome(
     val initial = vm.session?.email?.firstOrNull()?.uppercase() ?: "L"
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        // --- HEADER TIPO MEULIFY ---
         item {
             Column(
                 modifier = Modifier
@@ -203,29 +233,52 @@ internal fun DiscoverHome(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(hello(), color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp)
                 Text(
-                    "¿Qué suena hoy?",
+                    "La música perfecta para tu mañana",
                     color = Color.White,
-                    fontSize = 34.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.Black
                 )
                 Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .padding(end = 12.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(BrandBrush)
-                        .clickable(enabled = vm.hot.isNotEmpty()) { onPlay(vm.hot.shuffled(), 0) }
-                        .padding(horizontal = 22.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Mezcla del día", color = Color.Black, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModeChip("Música", true) {}
+                    ModeChip("Podcasts", false) { onGenre("podcast") }
+                    ModeChip("En directo", false) { onGenre("live") }
                 }
             }
         }
 
-        item { SectionHeader("Tendencias de la semana") }
+        // --- REPRODUCCIONES RECIENTES TIPO MEULIFY 2x2 ---
+        item { SectionHeader("Reproducciones recientes") }
+        item {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MeulifyQuickCard(
+                        "Tus me gusta", "Tu biblioteca",
+                        Pink, Modifier.weight(1f)
+                    ) { goLibrary() }
+                    MeulifyQuickCard(
+                        "En bucle", "Mezcla sin parar",
+                        Neon, Modifier.weight(1f)
+                    ) { if (vm.hot.isNotEmpty()) onPlay(vm.hot.shuffled(), 0) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MeulifyQuickCard(
+                        "MAI DJ", "Mix aleatorio",
+                        Cyan, Modifier.weight(1f)
+                    ) { if (vm.hot.isNotEmpty()) onPlay(vm.hot.shuffled(), 0) }
+                    MeulifyQuickCard(
+                        "Mezcla del día", "¿Qué suena hoy?",
+                        Violet, Modifier.weight(1f)
+                    ) { if (vm.hot.isNotEmpty()) onPlay(vm.hot.shuffled(), 0) }
+                }
+            }
+        }
+
+        // --- TENDENCIAS = LANZAMIENTOS DESTACADOS DE MEULIFY ---
+        item { SectionHeader("Lanzamientos destacados") }
         item {
             when {
                 vm.hotLoading && vm.hot.isEmpty() -> Box(
@@ -236,9 +289,7 @@ internal fun DiscoverHome(
                 vm.hot.isEmpty() -> Text(
                     vm.hotError ?: "No hay música por ahora.",
                     color = Color.LightGray,
-                    modifier = Modifier
-                        .padding(horizontal = 20.dp)
-                        .clickable { vm.loadHot(force = true) }
+                    modifier = Modifier.padding(horizontal = 20.dp).clickable { vm.loadHot(force = true) }
                 )
 
                 else -> LazyRow(
@@ -247,26 +298,12 @@ internal fun DiscoverHome(
                 ) {
                     itemsIndexed(vm.hot, key = { _, t -> t.id }) { position, track ->
                         Column(
-                            modifier = Modifier
-                                .width(150.dp)
-                                .clickable { onPlay(vm.hot, position) }
+                            modifier = Modifier.width(150.dp).clickable { onPlay(vm.hot, position) }
                         ) {
                             Art(track.artwork, Modifier.size(150.dp))
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                track.title,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                track.artist,
-                                color = Color.Gray,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -287,13 +324,8 @@ internal fun DiscoverHome(
 
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(PanelColor)
-                    .clickable { goLibrary() }
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(PanelColor).clickable { goLibrary() }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Neon)
