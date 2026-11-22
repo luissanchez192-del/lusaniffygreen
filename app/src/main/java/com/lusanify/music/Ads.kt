@@ -119,6 +119,7 @@ object AppOpenManager {
     private var loading = false
 
     fun loadAndShow(activity: Activity) {
+        return
         val prefs = activity.applicationContext.getSharedPreferences("ads", Context.MODE_PRIVATE)
         val last = prefs.getLong("app_open_last", 0L)
         if (System.currentTimeMillis() - last < MIN_MILLIS_BETWEEN || loading) return
