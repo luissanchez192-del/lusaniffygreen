@@ -170,10 +170,11 @@ private fun MeulifyQuickCard(
     title: String,
     subtitle: String,
     color: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(color.copy(alpha = 0.22f))
             .border(BorderStroke(1.dp, color.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
