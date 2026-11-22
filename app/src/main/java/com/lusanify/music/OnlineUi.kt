@@ -171,9 +171,9 @@ fun MeulifyQuickCard(
     title: String,
     subtitle: String,
     color: Color,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Default.MusicNote,
+    onClick: () -> Unit
 ) {
     Row(
         modifier = modifier
