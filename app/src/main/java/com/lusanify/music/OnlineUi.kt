@@ -166,19 +166,19 @@ private fun ProviderBadge(name: String) {
 // =====================  Inicio estilo Meulify  =====================
 
 @Composable
-private fun MeulifyQuickCard(
+fun MeulifyQuickCard(
     title: String,
     subtitle: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
+            .clickable { onClick() }
             .clip(RoundedCornerShape(14.dp))
             .background(color.copy(alpha = 0.22f))
             .border(BorderStroke(1.dp, color.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
