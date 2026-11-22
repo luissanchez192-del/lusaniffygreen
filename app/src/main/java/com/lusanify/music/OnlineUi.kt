@@ -1,5 +1,7 @@
 package com.lusanify.music
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -170,6 +172,7 @@ fun MeulifyQuickCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
+    color: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
