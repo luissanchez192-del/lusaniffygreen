@@ -1,6 +1,5 @@
 package com.lusanify.music
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
@@ -171,8 +170,8 @@ private fun ProviderBadge(name: String) {
 fun MeulifyQuickCard(
     title: String,
     subtitle: String,
-    icon: ImageVector,
     color: Color,
+    icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
