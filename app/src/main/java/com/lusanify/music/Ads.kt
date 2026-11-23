@@ -40,6 +40,7 @@ private const val MIN_MILLIS_BETWEEN_ADS = 4 * 60 * 1000L
 // qué es anuncio y qué es contenido.
 @Composable
 fun BannerAd(modifier: Modifier = Modifier) {
+    return
     val widthDp = LocalConfiguration.current.screenWidthDp
     Column(
         modifier = modifier
@@ -86,6 +87,7 @@ object InterstitialManager {
     }
 
     fun onSongStarted(activity: Activity) {
+        return
         songsStarted += 1
         if (songsStarted % SONGS_BETWEEN_ADS != 0) return
         if (System.currentTimeMillis() - lastShownAt < MIN_MILLIS_BETWEEN_ADS) return
