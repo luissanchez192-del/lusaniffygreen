@@ -897,6 +897,10 @@ internal fun NowPlayingScreen(
     local: LocalPlayback,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
+    album: AlbumMatch?,
+    albumLoading: Boolean,
+    onAlbum: () -> Unit,
+    onArtist: () -> Unit,
     onShuffle: () -> Unit,
     onVideo: () -> Unit
 ) {
@@ -1064,6 +1068,71 @@ internal fun NowPlayingScreen(
                 Text("Cerrar", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+        // Información de la canción, su álbum y accesos directos (como Spotify).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(PanelHigh)
+                .padding(16.dp)
+        ) {
+            Text("Acerca de la canción", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(modifier = Modifier.height(10.dp))
+            InfoLine("Canción", local.title)
+            InfoLine("Artista", local.artist)
+            if (local.source == OnlineMusic.PIPED) {
+                when {
+                    album != null -> {
+                        InfoLine("Álbum", album.album.title)
+                        InfoLine("Pista", "${album.number} de ${album.total}")
+                    }
+                    albumLoading -> InfoLine("Álbum", "Buscando…")
+                    else -> InfoLine("Álbum", "Sencillo o no disponible")
+                }
+            }
+            if (local.duration > 0) InfoLine("Duración", clock(local.duration))
+            InfoLine("Fuente", local.source.ifBlank { "Mi música" })
+            if (local.source == OnlineMusic.PIPED) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (album != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(Neon)
+                                .clickable(onClick = onAlbum)
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Ir al álbum", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable(onClick = onArtist)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Ver artista", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(label, color = Color.Gray, fontSize = 14.sp, modifier = Modifier.width(90.dp))
+        Text(value, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }

@@ -33,6 +33,9 @@ data class OnlineCollection(
     val isAlbum: Boolean
 )
 
+// Álbum al que pertenece una canción, con su número de pista.
+data class AlbumMatch(val album: OnlineCollection, val number: Int, val total: Int)
+
 private data class AudiusList(val data: List<AudiusTrack>? = null)
 private data class AudiusTrack(
     val id: String? = null,
@@ -415,6 +418,24 @@ object OnlineMusic {
             }
         }
         return emptyList()
+    }
+
+    private fun norm(t: String) = t.lowercase().replace(Regex("\\(.*?\\)|\\[.*?]"), "").replace(Regex("[^a-z0-9áéíóúñü ]"), "").trim()
+
+    // Busca el álbum de una canción: se comprueba que el álbum realmente la contenga.
+    fun findAlbum(videoId: String, title: String, artist: String): AlbumMatch? {
+        val cands = runCatching { Yt.collections("$artist $title", albums = true) }.getOrNull().orEmpty().take(4)
+        var byTitle: AlbumMatch? = null
+        for (c in cands) {
+            val tracks = runCatching { Yt.collectionTracks(c.id) }.getOrNull() ?: continue
+            val exact = tracks.indexOfFirst { it.id == "piped:$videoId" }
+            if (exact >= 0) return AlbumMatch(c, exact + 1, tracks.size)
+            if (byTitle == null) {
+                val idx = tracks.indexOfFirst { norm(it.title) == norm(title) }
+                if (idx >= 0) byTitle = AlbumMatch(c, idx + 1, tracks.size)
+            }
+        }
+        return byTitle
     }
 
     // Más canciones del mismo artista (para seguir con su música después de la que elegiste).

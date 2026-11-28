@@ -484,6 +484,42 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Álbum de la canción que suena (pantalla de reproducción).
+    var nowAlbum by mutableStateOf<AlbumMatch?>(null)
+        private set
+    var nowAlbumLoading by mutableStateOf(false)
+        private set
+    private val albumCache = HashMap<String, AlbumMatch>()
+    private var albumFor: String? = null
+
+    fun loadAlbumFor(mediaId: String?, title: String, artist: String) {
+        albumFor = mediaId
+        nowAlbum = null
+        nowAlbumLoading = false
+        if (mediaId == null || !mediaId.startsWith("piped:") || title.isBlank()) return
+        albumCache[mediaId]?.let { nowAlbum = it; return }
+        queueAlbum?.let { a ->
+            val idx = queueAlbumTracks.indexOfFirst { it.id == mediaId }
+            if (idx >= 0) {
+                val m = AlbumMatch(a, idx + 1, queueAlbumTracks.size)
+                albumCache[mediaId] = m
+                nowAlbum = m
+                return
+            }
+        }
+        nowAlbumLoading = true
+        viewModelScope.launch {
+            val m = withContext(Dispatchers.IO) {
+                runCatching { OnlineMusic.findAlbum(mediaId.removePrefix("piped:"), title, artist) }.getOrNull()
+            }
+            if (m != null) albumCache[mediaId] = m
+            if (albumFor == mediaId) {
+                nowAlbum = m
+                nowAlbumLoading = false
+            }
+        }
+    }
+
     // Canciones de Piped que aún no tienen enlace de audio: se van sumando a la cola mientras suena.
     private var lazyRest: List<OnlineTrack> = emptyList()
     private var lazyAfterId: String? = null
@@ -493,6 +529,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private var autoplayFor: String? = null
     // Los álbumes y listas terminan al acabarse; solo una canción suelta sigue con sugerencias.
     private var autoplayAllowed = true
+    // Si la cola salió de un álbum, ya se sabe a qué álbum pertenece cada canción.
+    private var queueAlbum: OnlineCollection? = null
+    private var queueAlbumTracks: List<OnlineTrack> = emptyList()
     private var autoplayArtist: String? = null
     private var artistDone = false
 
@@ -536,6 +575,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             autoplayFor = null
             queuedIds.clear()
             autoplayAllowed = openCollection == null
+            queueAlbum = openCollection?.takeIf { it.isAlbum }
+            queueAlbumTracks = if (queueAlbum != null) collectionTracks else emptyList()
             autoplayArtist = null
             artistDone = false
             // Con Piped cada enlace se pide al momento: se prepara un tramo y el resto se suma después.

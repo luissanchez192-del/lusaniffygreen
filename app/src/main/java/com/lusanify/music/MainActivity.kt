@@ -209,6 +209,7 @@ private fun MainScaffold(vm: MusicViewModel) {
     // Guarda lo que escuchas para armar "Escuchado recientemente" y las sugerencias.
     LaunchedEffect(local.mediaId) {
         val id = local.mediaId
+        vm.loadAlbumFor(id, local.title, local.artist)
         if (id != null && id.startsWith("piped:") && local.title.isNotBlank()) {
             vm.recordPlayed(
                 OnlineTrack(id, OnlineMusic.PIPED, local.title, local.artist, local.artwork, id.removePrefix("piped:"), (local.duration / 1000).toInt())
@@ -340,6 +341,23 @@ private fun MainScaffold(vm: MusicViewModel) {
                 local = local,
                 onCollapse = { nowPlaying = false },
                 onClose = { local.stop() },
+                album = vm.nowAlbum,
+                albumLoading = vm.nowAlbumLoading,
+                onAlbum = {
+                    vm.nowAlbum?.let { m ->
+                        nowPlaying = false
+                        returnTab = tab
+                        tab = 1
+                        videosMode = false
+                        vm.showCollection(m.album)
+                    }
+                },
+                onArtist = {
+                    nowPlaying = false
+                    videosMode = false
+                    tab = 1
+                    vm.searchOnline(local.artist)
+                },
                 onShuffle = {
                     val turningOn = !local.shuffle
                     local.toggleShuffle()
