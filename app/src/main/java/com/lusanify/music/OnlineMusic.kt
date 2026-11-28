@@ -417,6 +417,15 @@ object OnlineMusic {
         return emptyList()
     }
 
+    // Más canciones del mismo artista (para seguir con su música después de la que elegiste).
+    fun songsByArtist(artist: String): List<OnlineTrack> {
+        val name = artist.trim()
+        if (name.isEmpty()) return emptyList()
+        return pipedSearch(name).filter {
+            it.artist.contains(name, ignoreCase = true) || name.contains(it.artist, ignoreCase = true)
+        }
+    }
+
     // Canciones relacionadas con un video (lo que YouTube sugiere a continuación).
     fun relatedTo(videoId: String): List<OnlineTrack> {
         runCatching { Yt.related(videoId) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }

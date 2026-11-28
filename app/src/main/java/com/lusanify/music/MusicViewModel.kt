@@ -493,6 +493,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private var autoplayFor: String? = null
     // Los álbumes y listas terminan al acabarse; solo una canción suelta sigue con sugerencias.
     private var autoplayAllowed = true
+    private var autoplayArtist: String? = null
+    private var artistDone = false
 
     // Pide el enlace de audio; si falla lo reintenta una vez (YouTube a veces responde mal a la primera).
     private suspend fun resolveWithRetry(t: OnlineTrack): String? {
@@ -534,21 +536,39 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             autoplayFor = null
             queuedIds.clear()
             autoplayAllowed = openCollection == null
+            autoplayArtist = null
+            artistDone = false
             // Con Piped cada enlace se pide al momento: se prepara un tramo y el resto se suma después.
             val lazy = list.getOrNull(start)?.provider == OnlineMusic.PIPED
             var items: List<MediaItem> = emptyList()
             if (lazy) {
-                val rest = list.drop(start)
-                var consumed = 0
-                // Si las primeras canciones no tienen audio disponible, se salta a las siguientes.
-                while (items.isEmpty() && consumed < rest.size && consumed < firstChunk * 4) {
-                    val window = rest.drop(consumed).take(firstChunk)
-                    items = buildItems(window)
-                    consumed += window.size
+                val startTrack = list[start]
+                if (autoplayAllowed) {
+                    // Canción suelta (búsqueda, recientes, sugerencias): suena esa, luego más del mismo artista
+                    // y después lo relacionado, como YouTube. No se sigue con el resto de los resultados.
+                    items = buildItems(listOf(startTrack))
+                    if (items.isNotEmpty()) {
+                        autoplayArtist = startTrack.artist
+                        lazyRest = list.filter {
+                            it.id != startTrack.id && it.provider == OnlineMusic.PIPED &&
+                                it.artist.equals(startTrack.artist, ignoreCase = true)
+                        }
+                        lazyAfterId = items.last().mediaId
+                    }
                 }
-                if (items.isNotEmpty()) {
-                    lazyRest = rest.drop(consumed)
-                    lazyAfterId = items.last().mediaId
+                if (items.isEmpty()) {
+                    val rest = list.drop(start)
+                    var consumed = 0
+                    // Si las primeras canciones no tienen audio disponible, se salta a las siguientes.
+                    while (items.isEmpty() && consumed < rest.size && consumed < firstChunk * 4) {
+                        val window = rest.drop(consumed).take(firstChunk)
+                        items = buildItems(window)
+                        consumed += window.size
+                    }
+                    if (items.isNotEmpty()) {
+                        lazyRest = rest.drop(consumed)
+                        lazyAfterId = items.last().mediaId
+                    }
                 }
             } else {
                 items = buildItems(list)
@@ -578,11 +598,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (lazyRest.isEmpty()) {
             // Reproducción automática como YouTube (solo canciones sueltas, no álbumes ni listas).
             if (!autoplayAllowed || !queueLastId.startsWith("piped:") || autoplayFor == queueLastId) return emptyList()
-            val related = withContext(Dispatchers.IO) {
-                runCatching { OnlineMusic.relatedTo(queueLastId.removePrefix("piped:")) }.getOrDefault(emptyList())
+            val artist = autoplayArtist
+            val candidates = withContext(Dispatchers.IO) {
+                val sameArtist = if (artist != null && !artistDone) {
+                    runCatching { OnlineMusic.songsByArtist(artist) }.getOrDefault(emptyList())
+                } else emptyList()
+                sameArtist.filter { it.id !in queuedIds }.ifEmpty {
+                    runCatching { OnlineMusic.relatedTo(queueLastId.removePrefix("piped:")) }.getOrDefault(emptyList())
+                }
             }
+            artistDone = true
             autoplayFor = queueLastId
-            lazyRest = related.filter { it.id !in queuedIds }
+            lazyRest = candidates.filter { it.id !in queuedIds }
             if (lazyRest.isEmpty()) return emptyList()
         }
         // Si un tramo completo no tiene audio disponible, se intenta con el siguiente en vez de cortar la lista.
