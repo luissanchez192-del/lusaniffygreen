@@ -308,6 +308,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     var hotError by mutableStateOf<String?>(null)
         private set
 
+    // Álbumes y listas completas que coinciden con la búsqueda.
+    var collections by mutableStateOf<List<OnlineCollection>>(emptyList())
+        private set
+    var openCollection by mutableStateOf<OnlineCollection?>(null)
+        private set
+    var collectionTracks by mutableStateOf<List<OnlineTrack>>(emptyList())
+        private set
+    var collectionLoading by mutableStateOf(false)
+        private set
+    var collectionError by mutableStateOf<String?>(null)
+        private set
+
     fun searchOnline(text: String = onlineQuery) {
         val q = text.trim()
         if (q.isEmpty()) return
@@ -315,12 +327,17 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             onlineLoading = true
             onlineError = null
+            openCollection = null
             try {
-                onlineResults = OnlineMusic.search(q)
-                if (onlineResults.isEmpty()) onlineError = "Sin resultados para \"$q\"."
-            } catch (e: Exception) {
-                onlineResults = emptyList()
-                onlineError = "No se pudo cargar la música (${e.message ?: "error"}). Revisa tu internet e intenta de nuevo."
+                val cols = async(Dispatchers.IO) { runCatching { OnlineMusic.searchCollections(q) }.getOrDefault(emptyList()) }
+                val songs = runCatching { OnlineMusic.search(q) }
+                collections = cols.await()
+                onlineResults = songs.getOrDefault(emptyList())
+                if (onlineResults.isEmpty() && collections.isEmpty()) {
+                    val e = songs.exceptionOrNull()
+                    onlineError = if (e == null) "Sin resultados para \"$q\"."
+                    else "No se pudo cargar la música (${e.message ?: "error"}). Revisa tu internet e intenta de nuevo."
+                }
             } finally {
                 onlineLoading = false
             }
@@ -330,7 +347,32 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun clearOnlineSearch() {
         onlineQuery = ""
         onlineResults = emptyList()
+        collections = emptyList()
+        openCollection = null
         onlineError = null
+    }
+
+    fun showCollection(c: OnlineCollection) {
+        openCollection = c
+        collectionTracks = emptyList()
+        collectionError = null
+        collectionLoading = true
+        viewModelScope.launch {
+            try {
+                val list = OnlineMusic.collectionTracks(c)
+                if (openCollection?.id == c.id) collectionTracks = list
+            } catch (e: Exception) {
+                if (openCollection?.id == c.id) collectionError = "No se pudo cargar \"${c.title}\". Toca para reintentar."
+            } finally {
+                collectionLoading = false
+            }
+        }
+    }
+
+    fun closeCollection() {
+        openCollection = null
+        collectionTracks = emptyList()
+        collectionError = null
     }
 
     fun loadHot(force: Boolean = false) {
@@ -349,35 +391,60 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Canciones de Piped que aún no tienen enlace de audio: se van sumando a la cola mientras suena.
+    private var lazyRest: List<OnlineTrack> = emptyList()
+    private var lazyAfterId: String? = null
+    private val chunk = 10
+
+    private suspend fun buildItems(queue: List<OnlineTrack>): List<MediaItem> {
+        val resolved = coroutineScope {
+            queue.map { t -> async { runCatching { OnlineMusic.resolveStream(t) }.getOrNull() } }.awaitAll()
+        }
+        return queue.zip(resolved).mapNotNull { (t, url) ->
+            if (url == null) return@mapNotNull null
+            val meta = MediaMetadata.Builder()
+                .setTitle(t.title)
+                .setArtist(t.artist)
+                .setAlbumTitle(t.provider)
+            if (t.artwork.isNotBlank()) meta.setArtworkUri(Uri.parse(t.artwork))
+            MediaItem.Builder()
+                .setMediaId(t.id)
+                .setUri(url)
+                // Cast necesita saber el tipo de archivo.
+                .setMimeType(if (t.provider == OnlineMusic.PIPED) "audio/mp4" else "audio/mpeg")
+                .setMediaMetadata(meta.build())
+                .build()
+        }
+    }
+
     // Convierte canciones en línea en una cola para el reproductor en segundo plano.
     suspend fun prepareOnline(list: List<OnlineTrack>, start: Int): Pair<List<MediaItem>, Int>? {
         return try {
-            // Con Piped cada enlace se pide al momento, así que solo se prepara una ventana corta de la cola.
-            val queue = if (list.getOrNull(start)?.provider == OnlineMusic.PIPED) list.drop(start).take(8) else list
-            val first = if (queue.size != list.size) 0 else start
-            val resolved = coroutineScope {
-                queue.map { t -> async { runCatching { OnlineMusic.resolveStream(t) }.getOrNull() } }.awaitAll()
+            lazyRest = emptyList()
+            lazyAfterId = null
+            // Con Piped cada enlace se pide al momento: se prepara un tramo y el resto se suma después.
+            val lazy = list.getOrNull(start)?.provider == OnlineMusic.PIPED
+            val queue = if (lazy) list.drop(start).take(chunk) else list
+            val items = buildItems(queue)
+            if (lazy && items.isNotEmpty()) {
+                lazyRest = list.drop(start + queue.size)
+                lazyAfterId = items.last().mediaId
             }
-            val playable = queue.zip(resolved).mapNotNull { (t, u) -> if (u == null) null else t to u }
-            val items = playable.map { (t, url) ->
-                val meta = MediaMetadata.Builder()
-                    .setTitle(t.title)
-                    .setArtist(t.artist)
-                    .setAlbumTitle(t.provider)
-                if (t.artwork.isNotBlank()) meta.setArtworkUri(Uri.parse(t.artwork))
-                MediaItem.Builder()
-                    .setMediaId(t.id)
-                    .setUri(url)
-                    // Cast necesita saber el tipo de archivo.
-                    .setMimeType(if (t.provider == OnlineMusic.PIPED) "audio/mp4" else "audio/mpeg")
-                    .setMediaMetadata(meta.build())
-                    .build()
-            }
-            if (items.isEmpty()) null else items to first.coerceIn(0, items.lastIndex)
+            if (items.isEmpty()) null else items to (if (lazy) 0 else start).coerceIn(0, items.lastIndex)
         } catch (e: Exception) {
             notice = "No se pudo preparar la reproducción."
             null
         }
+    }
+
+    // Siguiente tramo de la lista (solo si la cola actual termina donde terminó el tramo anterior).
+    suspend fun nextChunk(queueLastId: String?): List<MediaItem> {
+        if (lazyRest.isEmpty() || queueLastId == null || queueLastId != lazyAfterId) return emptyList()
+        val queue = lazyRest.take(chunk)
+        val items = buildItems(queue) // si se cancela aquí, el tramo no se pierde
+        lazyRest = lazyRest.drop(queue.size)
+        if (items.isNotEmpty()) lazyAfterId = items.last().mediaId
+        return items
     }
 
     // "Ver video oficial": busca el video en YouTube y lo abre con su reproductor oficial.

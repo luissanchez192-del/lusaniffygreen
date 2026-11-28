@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
@@ -400,6 +403,11 @@ internal fun SearchHub(
     onGenre: (String) -> Unit,
     videos: @Composable () -> Unit
 ) {
+    if (!videosMode && vm.openCollection != null) {
+        BackHandler { vm.closeCollection() }
+        CollectionScreen(vm, local, onPlay)
+        return
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             "Buscar",
@@ -420,6 +428,89 @@ internal fun SearchHub(
             videos()
         } else {
             MusicSearch(vm, local, onPlay, onGenre)
+        }
+    }
+}
+
+// Tarjeta de un álbum o lista en la fila horizontal de resultados.
+@Composable
+private fun CollectionCard(c: OnlineCollection, onClick: () -> Unit) {
+    Column(modifier = Modifier.width(140.dp).clickable(onClick = onClick)) {
+        Art(c.artwork, Modifier.size(140.dp), RoundedCornerShape(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(c.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            listOf(if (c.isAlbum) "Álbum" else "Lista", c.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
+            color = Color.Gray,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// Pantalla de un álbum o lista completa: todas sus canciones y "Reproducir todo".
+@Composable
+private fun CollectionScreen(vm: MusicViewModel, local: LocalPlayback, onPlay: (List<OnlineTrack>, Int) -> Unit) {
+    val c = vm.openCollection ?: return
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 16.dp, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { vm.closeCollection() }) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Volver", tint = Color.White)
+            }
+            Text(if (c.isAlbum) "Álbum" else "Lista de reproducción", color = Color.Gray, fontSize = 14.sp)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Art(c.artwork, Modifier.size(110.dp), RoundedCornerShape(12.dp))
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(c.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (c.subtitle.isNotBlank()) Text(c.subtitle, color = Color.Gray, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (vm.collectionTracks.isNotEmpty()) Text("${vm.collectionTracks.size} canciones", color = Color.Gray, fontSize = 13.sp)
+            }
+        }
+        if (vm.collectionTracks.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Neon)
+                    .clickable { onPlay(vm.collectionTracks, 0) }
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Reproducir todo", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+        when {
+            vm.collectionLoading -> Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Neon)
+            }
+            vm.collectionError != null -> StatusCard(
+                title = "No pudimos cargar la lista",
+                detail = vm.collectionError.orEmpty(),
+                actionLabel = "Reintentar",
+                onAction = { vm.showCollection(c) }
+            )
+            else -> LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                itemsIndexed(vm.collectionTracks, key = { _, t -> t.id }) { position, track ->
+                    OnlineRow(
+                        track = track,
+                        active = local.mediaId == track.id,
+                        playing = local.playing,
+                        onClick = { onPlay(vm.collectionTracks, position) },
+                        onVideo = { vm.playOfficialVideo(track.title, track.artist) }
+                    )
+                }
+            }
         }
     }
 }
@@ -478,7 +569,7 @@ private fun MusicSearch(
         value = vm.onlineQuery,
         onValueChange = { vm.onlineQuery = it },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        placeholder = { Text("Canciones, artistas o géneros") },
+        placeholder = { Text("Canciones, álbumes, listas o artistas") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
             if (vm.onlineQuery.isNotEmpty()) {
@@ -524,15 +615,29 @@ private fun MusicSearch(
             onAction = { vm.searchOnline() }
         )
 
-        vm.onlineResults.isNotEmpty() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(vm.onlineResults, key = { _, t -> t.id }) { position, track ->
-                OnlineRow(
-                    track = track,
-                    active = local.mediaId == track.id,
-                    playing = local.playing,
-                    onClick = { onPlay(vm.onlineResults, position) },
-                    onVideo = { vm.playOfficialVideo(track.title, track.artist) }
-                )
+        vm.onlineResults.isNotEmpty() || vm.collections.isNotEmpty() -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+            if (vm.collections.isNotEmpty()) {
+                item { SectionHeader("Álbumes y listas") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(vm.collections, key = { it.id }) { c -> CollectionCard(c) { vm.showCollection(c) } }
+                    }
+                }
+            }
+            if (vm.onlineResults.isNotEmpty()) {
+                item { SectionHeader("Canciones") }
+                itemsIndexed(vm.onlineResults, key = { _, t -> t.id }) { position, track ->
+                    OnlineRow(
+                        track = track,
+                        active = local.mediaId == track.id,
+                        playing = local.playing,
+                        onClick = { onPlay(vm.onlineResults, position) },
+                        onVideo = { vm.playOfficialVideo(track.title, track.artist) }
+                    )
+                }
             }
         }
 

@@ -46,6 +46,11 @@ class LocalPlayback(private val context: Context) {
         private set
     var hasPrevious by mutableStateOf(false)
         private set
+    // Cuántas canciones faltan en la cola después de la actual y cuál es la última de la cola.
+    var itemsAhead by mutableStateOf(0)
+        private set
+    var lastMediaId by mutableStateOf<String?>(null)
+        private set
 
     // La música está sonando en una bocina Google Home / Chromecast y no en el teléfono.
     var casting by mutableStateOf(false)
@@ -95,6 +100,8 @@ class LocalPlayback(private val context: Context) {
         position = player.currentPosition.coerceAtLeast(0L)
         hasNext = player.hasNextMediaItem()
         hasPrevious = player.hasPreviousMediaItem()
+        itemsAhead = (player.mediaItemCount - player.currentMediaItemIndex - 1).coerceAtLeast(0)
+        lastMediaId = if (player.mediaItemCount > 0) player.getMediaItemAt(player.mediaItemCount - 1).mediaId else null
         casting = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
     }
 
@@ -109,6 +116,10 @@ class LocalPlayback(private val context: Context) {
         c.setMediaItems(items, startIndex, 0L)
         c.prepare()
         c.play()
+    }
+
+    fun appendItems(items: List<MediaItem>) = withController { c ->
+        if (items.isNotEmpty()) c.addMediaItems(items)
     }
 
     fun toggle() {

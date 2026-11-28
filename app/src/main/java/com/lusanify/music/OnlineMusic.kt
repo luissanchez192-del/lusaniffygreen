@@ -23,6 +23,16 @@ data class OnlineTrack(
     val durationSec: Int
 )
 
+// Álbum o lista de reproducción completa (Piped / Invidious).
+data class OnlineCollection(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val artwork: String,
+    val trackCount: Int,
+    val isAlbum: Boolean
+)
+
 private data class AudiusList(val data: List<AudiusTrack>? = null)
 private data class AudiusTrack(
     val id: String? = null,
@@ -55,6 +65,27 @@ private data class PipedItem(
 )
 private data class PipedStreams(val audioStreams: List<PipedAudio>? = null)
 private data class PipedAudio(val url: String? = null, val mimeType: String? = null, val bitrate: Int? = null)
+
+private data class PipedCollItem(
+    val url: String? = null,
+    val name: String? = null,
+    val thumbnail: String? = null,
+    val uploaderName: String? = null,
+    val videos: Int? = null
+)
+private data class PipedCollSearch(val items: List<PipedCollItem>? = null)
+private data class PipedPlaylist(val relatedStreams: List<PipedItem>? = null, val nextpage: String? = null)
+
+private data class InvCollItem(
+    val type: String? = null,
+    val playlistId: String? = null,
+    val title: String? = null,
+    val author: String? = null,
+    val videoCount: Int? = null,
+    val playlistThumbnail: String? = null
+)
+private data class InvPlVideo(val videoId: String? = null, val title: String? = null, val author: String? = null, val lengthSeconds: Int? = null)
+private data class InvPlaylist(val videos: List<InvPlVideo>? = null)
 
 private data class InvSearchItem(
     val videoId: String? = null,
@@ -276,6 +307,101 @@ object OnlineMusic {
             }
         }
         throw last ?: IOException("sin audio")
+    }
+
+    // ---------------- Álbumes y listas completas ----------------
+
+    private fun pipedCollections(host: String, query: String, filter: String, isAlbum: Boolean): List<OnlineCollection> {
+        val url = "$host/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", query)
+            .addQueryParameter("filter", filter)
+            .build().toString()
+        return gson.fromJson(get(url), PipedCollSearch::class.java)?.items.orEmpty().mapNotNull { c ->
+            val id = c.url?.substringAfter("list=", "")?.substringBefore("&").orEmpty()
+            if (id.isBlank()) return@mapNotNull null
+            OnlineCollection(
+                id = id,
+                title = c.name.orEmpty().ifBlank { "Sin título" },
+                subtitle = (c.uploaderName ?: "").removeSuffix(" - Topic"),
+                artwork = c.thumbnail.orEmpty(),
+                trackCount = (c.videos ?: 0).coerceAtLeast(0),
+                isAlbum = isAlbum
+            )
+        }
+    }
+
+    // Busca álbumes y listas de reproducción completas relacionadas con el texto.
+    fun searchCollections(query: String): List<OnlineCollection> {
+        for (host in pipedHosts) {
+            try {
+                val albums = pipedCollections(host, query, "music_albums", true)
+                val lists = runCatching { pipedCollections(host, query, "music_playlists", false) }.getOrDefault(emptyList())
+                val all = albums.take(10) + lists.take(10)
+                if (all.isNotEmpty()) return all
+            } catch (e: Exception) {
+                // se prueba la siguiente instancia
+            }
+        }
+        for (host in invidiousHosts) {
+            try {
+                val url = "$host/api/v1/search".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", query)
+                    .addQueryParameter("type", "playlist")
+                    .build().toString()
+                val all = gson.fromJson(get(url), Array<InvCollItem>::class.java).orEmpty()
+                    .filter { it.type == "playlist" && !it.playlistId.isNullOrBlank() }
+                    .map {
+                        OnlineCollection(it.playlistId!!, it.title.orEmpty().ifBlank { "Sin título" }, it.author.orEmpty(),
+                            it.playlistThumbnail.orEmpty(), it.videoCount ?: 0, false)
+                    }
+                if (all.isNotEmpty()) return all.take(12)
+            } catch (e: Exception) {
+                // se prueba la siguiente instancia
+            }
+        }
+        return emptyList()
+    }
+
+    private fun pipedItemsToTracks(items: List<PipedItem>): List<OnlineTrack> = items.mapNotNull { t ->
+        val id = t.url?.substringAfter("v=", "")?.substringBefore("&").orEmpty()
+        if (id.isBlank() || (t.duration ?: 0L) <= 0L) return@mapNotNull null
+        videoTrack(id, t.title, t.uploaderName, (t.duration ?: 0L).toInt(), t.thumbnail)
+    }
+
+    // Todas las canciones del álbum o lista, en orden (se siguen las páginas hasta ~400 canciones).
+    suspend fun collectionTracks(c: OnlineCollection): List<OnlineTrack> = withContext(Dispatchers.IO) {
+        var last: Exception? = null
+        for (host in pipedHosts) {
+            try {
+                val first = gson.fromJson(get("$host/playlists/${c.id}"), PipedPlaylist::class.java)
+                val out = ArrayList<OnlineTrack>(pipedItemsToTracks(first?.relatedStreams.orEmpty()))
+                var next = first?.nextpage
+                var pages = 0
+                while (!next.isNullOrBlank() && pages < 7) {
+                    val url = "$host/nextpage/playlists/${c.id}".toHttpUrl().newBuilder()
+                        .addQueryParameter("nextpage", next).build().toString()
+                    val page = runCatching { gson.fromJson(get(url), PipedPlaylist::class.java) }.getOrNull() ?: break
+                    out.addAll(pipedItemsToTracks(page.relatedStreams.orEmpty()))
+                    next = page.nextpage
+                    pages++
+                }
+                if (out.isNotEmpty()) return@withContext out.distinctBy { it.id }
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        for (host in invidiousHosts) {
+            try {
+                val pl = gson.fromJson(get("$host/api/v1/playlists/${c.id}"), InvPlaylist::class.java)
+                val out = pl?.videos.orEmpty()
+                    .filter { !it.videoId.isNullOrBlank() && (it.lengthSeconds ?: 0) > 0 }
+                    .map { videoTrack(it.videoId!!, it.title, it.author, it.lengthSeconds ?: 0, null) }
+                if (out.isNotEmpty()) return@withContext out.distinctBy { it.id }
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IOException("sin canciones")
     }
 
     // ---------------- API pública ----------------

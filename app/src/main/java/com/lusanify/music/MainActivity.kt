@@ -181,6 +181,13 @@ private fun MainScaffold(vm: MusicViewModel) {
     val playOnline: (List<OnlineTrack>, Int) -> Unit = { list, start ->
         scope.launch { vm.prepareOnline(list, start)?.let { (items, i) -> playMedia(items, i) } }
     }
+    // Listas largas de Piped: al acercarse al final de la cola se agrega el siguiente tramo.
+    LaunchedEffect(local.mediaId, local.lastMediaId) {
+        if (local.active && local.itemsAhead <= 3) {
+            val more = vm.nextChunk(local.lastMediaId)
+            if (more.isNotEmpty()) local.appendItems(more)
+        }
+    }
     // La posición avanza mientras haya música propia o en línea cargada.
     LaunchedEffect(local.active) {
         while (local.active) {
