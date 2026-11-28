@@ -92,7 +92,7 @@ dependencies {
     implementation("com.google.guava:guava:32.1.3-android")
     // Extractor de YouTube que usa NewPipe: busca y saca el audio directo desde el teléfono,
     // sin depender de servidores públicos (Piped/Invidious quedan solo como respaldo).
-    implementation("com.github.TeamNewPipe.NewPipeExtractor:extractor:v0.26.5")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
