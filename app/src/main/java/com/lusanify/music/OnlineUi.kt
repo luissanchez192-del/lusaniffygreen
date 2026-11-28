@@ -206,11 +206,16 @@ internal fun DiscoverHome(
     vm: MusicViewModel,
     onPlay: (List<OnlineTrack>, Int) -> Unit,
     onGenre: (String) -> Unit,
+    onCollection: (OnlineCollection) -> Unit,
     goLibrary: () -> Unit,
     onSettings: () -> Unit,
     onHelp: () -> Unit
 ) {
-    LaunchedEffect(Unit) { vm.loadHot() }
+    LaunchedEffect(Unit) {
+        vm.loadHot()
+        vm.loadSuggestions()
+        vm.loadShelves()
+    }
     val initial = vm.session?.email?.firstOrNull()?.uppercase() ?: "L"
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -283,6 +288,28 @@ internal fun DiscoverHome(
             }
         }
 
+        // --- HISTORIAL Y SUGERENCIAS (como YouTube) ---
+        if (vm.history.isNotEmpty()) {
+            item { SectionHeader("Escuchado recientemente") }
+            item { TrackShelf(vm.history) { pos -> onPlay(vm.history, pos) } }
+        }
+        if (vm.suggestions.isNotEmpty()) {
+            item { SectionHeader("Sugerencias para ti") }
+            vm.suggestionsFrom?.let { from ->
+                item {
+                    Text(
+                        "Porque escuchaste $from",
+                        color = Color.Gray,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+                    )
+                }
+            }
+            item { TrackShelf(vm.suggestions) { pos -> onPlay(vm.suggestions, pos) } }
+        }
+
         // --- TENDENCIAS = LANZAMIENTOS DESTACADOS DE MEULIFY ---
         item { SectionHeader("Lanzamientos destacados") }
         item {
@@ -316,6 +343,22 @@ internal fun DiscoverHome(
             }
         }
 
+        // --- LISTAS DE REPRODUCCIÓN DE TODO TIPO ---
+        vm.shelves.forEach { shelf ->
+            val lists = vm.shelfData[shelf.title]
+            if (!lists.isNullOrEmpty()) {
+                item(key = "shelf_title_${shelf.title}") { SectionHeader(shelf.title) }
+                item(key = "shelf_row_${shelf.title}") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(lists, key = { it.id }) { c -> CollectionCard(c) { onCollection(c) } }
+                    }
+                }
+            }
+        }
+
         item { SectionHeader("Explora por género") }
         items(genres.chunked(2).size) { row ->
             Row(
@@ -340,6 +383,24 @@ internal fun DiscoverHome(
                     Text("Tu biblioteca", color = Color.White, fontWeight = FontWeight.Bold)
                     Text("Me gusta, playlists y Mi música", color = Color.Gray, fontSize = 13.sp)
                 }
+            }
+        }
+    }
+}
+
+// Fila horizontal de canciones (historial, sugerencias).
+@Composable
+private fun TrackShelf(tracks: List<OnlineTrack>, onPlay: (Int) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        itemsIndexed(tracks, key = { _, t -> t.id }) { position, track ->
+            Column(modifier = Modifier.width(150.dp).clickable { onPlay(position) }) {
+                Art(track.artwork, Modifier.size(150.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

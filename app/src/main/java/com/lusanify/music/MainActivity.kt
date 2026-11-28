@@ -150,6 +150,11 @@ private fun MainScaffold(vm: MusicViewModel) {
     var localBarPx by remember { mutableIntStateOf(0) }
     var nowPlaying by remember { mutableStateOf(false) }
     var videosMode by remember { mutableStateOf(false) }
+    // Si un álbum o lista se abrió desde el inicio, al cerrarlo se vuelve al inicio.
+    var returnTab by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(vm.openCollection) {
+        if (vm.openCollection == null) returnTab?.let { tab = it; returnTab = null }
+    }
 
     // Música propia: suena en segundo plano y se puede mandar a una bocina con Cast.
     val local = remember { LocalPlayback(context.applicationContext) }
@@ -180,6 +185,15 @@ private fun MainScaffold(vm: MusicViewModel) {
     }
     val playOnline: (List<OnlineTrack>, Int) -> Unit = { list, start ->
         scope.launch { vm.prepareOnline(list, start)?.let { (items, i) -> playMedia(items, i) } }
+    }
+    // Guarda lo que escuchas para armar "Escuchado recientemente" y las sugerencias.
+    LaunchedEffect(local.mediaId) {
+        val id = local.mediaId
+        if (id != null && id.startsWith("piped:") && local.title.isNotBlank()) {
+            vm.recordPlayed(
+                OnlineTrack(id, OnlineMusic.PIPED, local.title, local.artist, local.artwork, id.removePrefix("piped:"), (local.duration / 1000).toInt())
+            )
+        }
     }
     // Listas largas de Piped: al acercarse al final de la cola se agrega el siguiente tramo.
     LaunchedEffect(local.mediaId, local.lastMediaId) {
@@ -235,7 +249,7 @@ private fun MainScaffold(vm: MusicViewModel) {
             containerColor = Background,
             bottomBar = {
                 Column {
-                    BottomNav(selected = tab, onSelect = { tab = it })
+                    BottomNav(selected = tab, onSelect = { tab = it; returnTab = null })
                 }
             }
         ) { padding ->
@@ -256,6 +270,7 @@ private fun MainScaffold(vm: MusicViewModel) {
                         vm = vm,
                         onPlay = playOnline,
                         onGenre = pickGenre,
+                        onCollection = { c -> returnTab = 0; tab = 1; videosMode = false; vm.showCollection(c) },
                         goLibrary = { tab = 2 },
                         onSettings = { showSettings = true },
                         onHelp = { showHelp = true }

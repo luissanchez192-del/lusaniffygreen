@@ -19,6 +19,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,6 +36,9 @@ enum class RepeatMode { OFF, ALL, ONE }
 enum class HomeMode { MUSIC, PODCASTS, LIVE }
 
 data class Playlist(val id: String, val name: String)
+
+// Sección del inicio con listas de reproducción de un tipo (momento, género, época).
+data class Shelf(val title: String, val query: String)
 
 // Una canción propia del usuario, guardada en el bucket privado "music".
 data class Track(
@@ -391,10 +396,99 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Listas por tipo, historial y sugerencias (como YouTube) ----------
+
+    val shelves = listOf(
+        Shelf("Éxitos del momento", "éxitos del momento mix"),
+        Shelf("Para entrenar", "música para entrenar gym"),
+        Shelf("Fiesta y perreo", "fiesta reggaeton perreo mix"),
+        Shelf("Relax y estudio", "lofi relax para estudiar"),
+        Shelf("Románticas", "baladas románticas en español"),
+        Shelf("Regional mexicano", "regional mexicano éxitos"),
+        Shelf("Rock y clásicos", "rock en español clásicos"),
+        Shelf("Hip hop y rap", "hip hop rap mix"),
+        Shelf("Años 80 y 90", "éxitos 80s 90s en español"),
+        Shelf("Para dormir", "música tranquila para dormir")
+    )
+    var shelfData by mutableStateOf<Map<String, List<OnlineCollection>>>(emptyMap())
+        private set
+    private var shelvesLoading = false
+
+    fun loadShelves() {
+        if (shelvesLoading || shelfData.size >= shelves.size) return
+        shelvesLoading = true
+        viewModelScope.launch {
+            try {
+                val gate = Semaphore(3)
+                shelves.filter { it.title !in shelfData }.map { sh ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            val found = runCatching { OnlineMusic.searchPlaylists(sh.query) }.getOrDefault(emptyList())
+                            if (found.isNotEmpty()) withContext(Dispatchers.Main) { shelfData = shelfData + (sh.title to found) }
+                        }
+                    }
+                }.awaitAll()
+            } finally {
+                shelvesLoading = false
+            }
+        }
+    }
+
+    // Lo último que escuchaste (solo canciones de Piped, que se pueden volver a reproducir).
+    var history by mutableStateOf(loadHistory())
+        private set
+    var suggestions by mutableStateOf<List<OnlineTrack>>(emptyList())
+        private set
+    var suggestionsFrom by mutableStateOf<String?>(null)
+        private set
+    private var suggestionsKey: String? = null
+
+    private fun loadHistory(): List<OnlineTrack> = try {
+        gson.fromJson(prefs.getString("history_online", null), Array<OnlineTrack>::class.java)?.toList().orEmpty()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun recordPlayed(t: OnlineTrack) {
+        if (t.provider != OnlineMusic.PIPED || history.firstOrNull()?.id == t.id) return
+        history = (listOf(t) + history.filter { it.id != t.id }).take(30)
+        prefs.edit().putString("history_online", gson.toJson(history)).apply()
+    }
+
+    // Sugerencias: canciones relacionadas con las últimas que escuchaste, mezcladas entre sí.
+    fun loadSuggestions() {
+        val seeds = history.take(3)
+        if (seeds.isEmpty()) return
+        val key = seeds.joinToString(",") { it.id }
+        if (key == suggestionsKey && suggestions.isNotEmpty()) return
+        suggestionsKey = key
+        viewModelScope.launch {
+            val lists = seeds.map { sd ->
+                async(Dispatchers.IO) { runCatching { OnlineMusic.relatedTo(sd.streamUrl) }.getOrDefault(emptyList()) }
+            }.awaitAll()
+            val seen = history.map { it.id }.toSet()
+            val merged = ArrayList<OnlineTrack>()
+            var i = 0
+            while (lists.any { i < it.size }) {
+                lists.forEach { l -> if (i < l.size) merged.add(l[i]) }
+                i++
+            }
+            val result = merged.filter { it.id !in seen }.distinctBy { it.id }.take(30)
+            if (result.isNotEmpty()) {
+                suggestions = result
+                suggestionsFrom = seeds.first().title
+            } else {
+                suggestionsKey = null
+            }
+        }
+    }
+
     // Canciones de Piped que aún no tienen enlace de audio: se van sumando a la cola mientras suena.
     private var lazyRest: List<OnlineTrack> = emptyList()
     private var lazyAfterId: String? = null
     private val chunk = 10
+    private val queuedIds = mutableSetOf<String>()
+    private var autoplayFor: String? = null
 
     private suspend fun buildItems(queue: List<OnlineTrack>): List<MediaItem> {
         val resolved = coroutineScope {
@@ -422,10 +516,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         return try {
             lazyRest = emptyList()
             lazyAfterId = null
+            autoplayFor = null
+            queuedIds.clear()
             // Con Piped cada enlace se pide al momento: se prepara un tramo y el resto se suma después.
             val lazy = list.getOrNull(start)?.provider == OnlineMusic.PIPED
             val queue = if (lazy) list.drop(start).take(chunk) else list
             val items = buildItems(queue)
+            queuedIds.addAll(items.map { it.mediaId })
             if (lazy && items.isNotEmpty()) {
                 lazyRest = list.drop(start + queue.size)
                 lazyAfterId = items.last().mediaId
@@ -439,11 +536,24 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     // Siguiente tramo de la lista (solo si la cola actual termina donde terminó el tramo anterior).
     suspend fun nextChunk(queueLastId: String?): List<MediaItem> {
-        if (lazyRest.isEmpty() || queueLastId == null || queueLastId != lazyAfterId) return emptyList()
+        if (queueLastId == null || queueLastId != lazyAfterId) return emptyList()
+        if (lazyRest.isEmpty()) {
+            // Reproducción automática como YouTube: al terminar la lista siguen canciones relacionadas.
+            if (!queueLastId.startsWith("piped:") || autoplayFor == queueLastId) return emptyList()
+            val related = withContext(Dispatchers.IO) {
+                runCatching { OnlineMusic.relatedTo(queueLastId.removePrefix("piped:")) }.getOrDefault(emptyList())
+            }
+            autoplayFor = queueLastId
+            lazyRest = related.filter { it.id !in queuedIds }
+            if (lazyRest.isEmpty()) return emptyList()
+        }
         val queue = lazyRest.take(chunk)
         val items = buildItems(queue) // si se cancela aquí, el tramo no se pierde
         lazyRest = lazyRest.drop(queue.size)
-        if (items.isNotEmpty()) lazyAfterId = items.last().mediaId
+        if (items.isNotEmpty()) {
+            lazyAfterId = items.last().mediaId
+            queuedIds.addAll(items.map { it.mediaId })
+        }
         return items
     }
 

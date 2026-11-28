@@ -63,7 +63,7 @@ private data class PipedItem(
     val uploaderName: String? = null,
     val duration: Long? = null
 )
-private data class PipedStreams(val audioStreams: List<PipedAudio>? = null)
+private data class PipedStreams(val audioStreams: List<PipedAudio>? = null, val relatedStreams: List<PipedItem>? = null)
 private data class PipedAudio(val url: String? = null, val mimeType: String? = null, val bitrate: Int? = null)
 
 private data class PipedCollItem(
@@ -94,7 +94,7 @@ private data class InvSearchItem(
     val lengthSeconds: Int? = null,
     val type: String? = null
 )
-private data class InvVideo(val adaptiveFormats: List<InvFormat>? = null)
+private data class InvVideo(val adaptiveFormats: List<InvFormat>? = null, val recommendedVideos: List<InvPlVideo>? = null)
 private data class InvFormat(val url: String? = null, val type: String? = null, val bitrate: String? = null)
 
 // Proveedores principales: Audius (sin clave) y Jamendo (necesita JAMENDO_CLIENT_ID gratuito).
@@ -366,6 +366,60 @@ object OnlineMusic {
         val id = t.url?.substringAfter("v=", "")?.substringBefore("&").orEmpty()
         if (id.isBlank() || (t.duration ?: 0L) <= 0L) return@mapNotNull null
         videoTrack(id, t.title, t.uploaderName, (t.duration ?: 0L).toInt(), t.thumbnail)
+    }
+
+    // Listas de reproducción (no álbumes) para las secciones del inicio: "Para entrenar", "Fiesta", etc.
+    fun searchPlaylists(query: String): List<OnlineCollection> {
+        for (host in pipedHosts) {
+            try {
+                val l = pipedCollections(host, query, "music_playlists", false)
+                if (l.isNotEmpty()) return l.distinctBy { it.id }.take(10)
+            } catch (e: Exception) {
+                // se prueba la siguiente instancia
+            }
+        }
+        for (host in invidiousHosts) {
+            try {
+                val url = "$host/api/v1/search".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", query)
+                    .addQueryParameter("type", "playlist")
+                    .build().toString()
+                val l = gson.fromJson(get(url), Array<InvCollItem>::class.java).orEmpty()
+                    .filter { it.type == "playlist" && !it.playlistId.isNullOrBlank() }
+                    .map {
+                        OnlineCollection(it.playlistId!!, it.title.orEmpty().ifBlank { "Sin título" }, it.author.orEmpty(),
+                            it.playlistThumbnail.orEmpty(), it.videoCount ?: 0, false)
+                    }
+                if (l.isNotEmpty()) return l.distinctBy { it.id }.take(10)
+            } catch (e: Exception) {
+                // se prueba la siguiente instancia
+            }
+        }
+        return emptyList()
+    }
+
+    // Canciones relacionadas con un video (lo que YouTube sugiere a continuación).
+    fun relatedTo(videoId: String): List<OnlineTrack> {
+        for (host in pipedHosts) {
+            try {
+                val rel = gson.fromJson(get("$host/streams/$videoId"), PipedStreams::class.java)?.relatedStreams.orEmpty()
+                val tracks = pipedItemsToTracks(rel.filter { (it.duration ?: 0L) in 60L..720L })
+                if (tracks.isNotEmpty()) return tracks.filter { it.id != "piped:$videoId" }
+            } catch (e: Exception) {
+                // se prueba la siguiente instancia
+            }
+        }
+        for (host in invidiousHosts) {
+            try {
+                val rec = gson.fromJson(get("$host/api/v1/videos/$videoId"), InvVideo::class.java)?.recommendedVideos.orEmpty()
+                val tracks = rec.filter { !it.videoId.isNullOrBlank() && (it.lengthSeconds ?: 0) in 60..720 }
+                    .map { videoTrack(it.videoId!!, it.title, it.author, it.lengthSeconds ?: 0, null) }
+                if (tracks.isNotEmpty()) return tracks.filter { it.id != "piped:$videoId" }
+            } catch (e: Exception) {
+                // se prueba la siguiente instancia
+            }
+        }
+        return emptyList()
     }
 
     // Todas las canciones del álbum o lista, en orden (se siguen las páginas hasta ~400 canciones).
