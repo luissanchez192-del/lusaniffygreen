@@ -5,6 +5,7 @@ import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import android.net.Uri
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -43,6 +44,16 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         exoPlayer = exo
+        // Si una canción no se puede reproducir (enlace caído), se pasa a la siguiente en vez de detener la lista.
+        exo.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (exo.hasNextMediaItem()) {
+                    exo.seekToNextMediaItem()
+                    exo.prepare()
+                    exo.play()
+                }
+            }
+        })
 
         // Si el teléfono no tiene Google Play Services, simplemente no hay Cast.
         val cast = try {

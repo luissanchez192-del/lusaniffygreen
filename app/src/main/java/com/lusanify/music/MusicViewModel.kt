@@ -19,6 +19,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -490,11 +491,23 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private val chunk = 8
     private val queuedIds = mutableSetOf<String>()
     private var autoplayFor: String? = null
+    // Los álbumes y listas terminan al acabarse; solo una canción suelta sigue con sugerencias.
+    private var autoplayAllowed = true
+
+    // Pide el enlace de audio; si falla lo reintenta una vez (YouTube a veces responde mal a la primera).
+    private suspend fun resolveWithRetry(t: OnlineTrack): String? {
+        for (attempt in 0..1) {
+            val url = runCatching { OnlineMusic.resolveStream(t) }.getOrNull()
+            if (url != null) return url
+            if (attempt == 0) delay(700)
+        }
+        return null
+    }
 
     private suspend fun buildItems(queue: List<OnlineTrack>): List<MediaItem> {
-        val gate = Semaphore(4)
+        val gate = Semaphore(3)
         val resolved = coroutineScope {
-            queue.map { t -> async(Dispatchers.IO) { gate.withPermit { runCatching { OnlineMusic.resolveStream(t) }.getOrNull() } } }.awaitAll()
+            queue.map { t -> async(Dispatchers.IO) { gate.withPermit { resolveWithRetry(t) } } }.awaitAll()
         }
         return queue.zip(resolved).mapNotNull { (t, url) ->
             if (url == null) return@mapNotNull null
@@ -520,19 +533,34 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             lazyAfterId = null
             autoplayFor = null
             queuedIds.clear()
+            autoplayAllowed = openCollection == null
             // Con Piped cada enlace se pide al momento: se prepara un tramo y el resto se suma después.
             val lazy = list.getOrNull(start)?.provider == OnlineMusic.PIPED
-            val queue = if (lazy) list.drop(start).take(firstChunk) else list
-            val items = buildItems(queue)
-            queuedIds.addAll(items.map { it.mediaId })
-            if (lazy && items.isNotEmpty()) {
-                lazyRest = list.drop(start + queue.size)
-                lazyAfterId = items.last().mediaId
+            var items: List<MediaItem> = emptyList()
+            if (lazy) {
+                val rest = list.drop(start)
+                var consumed = 0
+                // Si las primeras canciones no tienen audio disponible, se salta a las siguientes.
+                while (items.isEmpty() && consumed < rest.size && consumed < firstChunk * 4) {
+                    val window = rest.drop(consumed).take(firstChunk)
+                    items = buildItems(window)
+                    consumed += window.size
+                }
+                if (items.isNotEmpty()) {
+                    lazyRest = rest.drop(consumed)
+                    lazyAfterId = items.last().mediaId
+                }
+            } else {
+                items = buildItems(list)
             }
+            queuedIds.addAll(items.map { it.mediaId })
             if (items.isEmpty()) {
                 notice = "No se pudo obtener el audio (${OnlineMusic.lastStreamError ?: "sin respuesta"}). Intenta de nuevo."
                 null
-            } else items to (if (lazy) 0 else start).coerceIn(0, items.lastIndex)
+            } else {
+                val first = if (lazy) 0 else items.indexOfFirst { it.mediaId == list.getOrNull(start)?.id }.coerceAtLeast(0)
+                items to first.coerceIn(0, items.lastIndex)
+            }
         } catch (e: Exception) {
             notice = "No se pudo preparar la reproducción."
             null
@@ -548,8 +576,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun nextChunk(queueLastId: String?): List<MediaItem> {
         if (queueLastId == null || queueLastId != lazyAfterId) return emptyList()
         if (lazyRest.isEmpty()) {
-            // Reproducción automática como YouTube: al terminar la lista siguen canciones relacionadas.
-            if (!queueLastId.startsWith("piped:") || autoplayFor == queueLastId) return emptyList()
+            // Reproducción automática como YouTube (solo canciones sueltas, no álbumes ni listas).
+            if (!autoplayAllowed || !queueLastId.startsWith("piped:") || autoplayFor == queueLastId) return emptyList()
             val related = withContext(Dispatchers.IO) {
                 runCatching { OnlineMusic.relatedTo(queueLastId.removePrefix("piped:")) }.getOrDefault(emptyList())
             }
@@ -557,14 +585,21 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             lazyRest = related.filter { it.id !in queuedIds }
             if (lazyRest.isEmpty()) return emptyList()
         }
-        val queue = lazyRest.take(chunk)
-        val items = buildItems(queue) // si se cancela aquí, el tramo no se pierde
-        lazyRest = lazyRest.drop(queue.size)
-        if (items.isNotEmpty()) {
-            lazyAfterId = items.last().mediaId
-            queuedIds.addAll(items.map { it.mediaId })
+        // Si un tramo completo no tiene audio disponible, se intenta con el siguiente en vez de cortar la lista.
+        var tries = 0
+        while (lazyRest.isNotEmpty() && tries < 3) {
+            val queue = lazyRest.take(chunk)
+            val items = buildItems(queue) // si se cancela aquí, el tramo no se pierde
+            lazyRest = lazyRest.drop(queue.size)
+            if (items.isNotEmpty()) {
+                lazyAfterId = items.last().mediaId
+                queuedIds.addAll(items.map { it.mediaId })
+                return items
+            }
+            tries++
         }
-        return items
+        notice = "No se pudieron cargar las siguientes canciones. Revisa tu internet."
+        return emptyList()
     }
 
     // "Ver video oficial": busca el video en YouTube y lo abre con su reproductor oficial.
