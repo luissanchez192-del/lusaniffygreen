@@ -51,6 +51,11 @@ class LocalPlayback(private val context: Context) {
         private set
     var lastMediaId by mutableStateOf<String?>(null)
         private set
+    var queueSize by mutableStateOf(0)
+        private set
+    // Modo aleatorio del reproductor.
+    var shuffle by mutableStateOf(false)
+        private set
 
     // La música está sonando en una bocina Google Home / Chromecast y no en el teléfono.
     var casting by mutableStateOf(false)
@@ -100,6 +105,8 @@ class LocalPlayback(private val context: Context) {
         position = player.currentPosition.coerceAtLeast(0L)
         hasNext = player.hasNextMediaItem()
         hasPrevious = player.hasPreviousMediaItem()
+        queueSize = player.mediaItemCount
+        shuffle = player.shuffleModeEnabled
         itemsAhead = (player.mediaItemCount - player.currentMediaItemIndex - 1).coerceAtLeast(0)
         lastMediaId = if (player.mediaItemCount > 0) player.getMediaItemAt(player.mediaItemCount - 1).mediaId else null
         casting = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
@@ -120,6 +127,10 @@ class LocalPlayback(private val context: Context) {
 
     fun appendItems(items: List<MediaItem>) = withController { c ->
         if (items.isNotEmpty()) c.addMediaItems(items)
+    }
+
+    fun toggleShuffle() {
+        controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     }
 
     fun toggle() {

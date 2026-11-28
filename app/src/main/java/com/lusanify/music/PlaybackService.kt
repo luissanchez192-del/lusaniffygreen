@@ -6,7 +6,11 @@ import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import android.net.Uri
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.android.gms.cast.framework.CastContext
@@ -21,7 +25,13 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Los enlaces de audio de YouTube solo responden bien con el User-Agent del cliente que los generó.
+        val http = ResolvingDataSource.Factory(DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)) { spec ->
+            val ua = youtubeUserAgent(spec.uri)
+            if (ua != null) spec.withAdditionalHeaders(mapOf("User-Agent" to ua)) else spec
+        }
         val exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -49,6 +59,16 @@ class PlaybackService : MediaSessionService() {
             override fun onCastSessionAvailable() = switchTo(cast)
             override fun onCastSessionUnavailable() = switchTo(exo)
         })
+    }
+
+    private fun youtubeUserAgent(uri: Uri): String? {
+        if (uri.host?.contains("googlevideo.com") != true) return null
+        return when (uri.getQueryParameter("c")) {
+            "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            "ANDROID" -> "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+            "ANDROID_VR" -> "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            else -> null
+        }
     }
 
     // Pasa la cola, la canción y la posición de un reproductor al otro.

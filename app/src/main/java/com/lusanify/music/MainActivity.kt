@@ -197,7 +197,7 @@ private fun MainScaffold(vm: MusicViewModel) {
     }
     // Listas largas de Piped: al acercarse al final de la cola se agrega el siguiente tramo.
     LaunchedEffect(local.mediaId, local.lastMediaId) {
-        if (local.active && local.itemsAhead <= 3) {
+        if (local.active && (local.itemsAhead <= 3 || (local.shuffle && local.queueSize < 40))) {
             val more = vm.nextChunk(local.lastMediaId)
             if (more.isNotEmpty()) local.appendItems(more)
         }
@@ -320,6 +320,11 @@ private fun MainScaffold(vm: MusicViewModel) {
                 local = local,
                 onCollapse = { nowPlaying = false },
                 onClose = { local.stop() },
+                onShuffle = {
+                    val turningOn = !local.shuffle
+                    local.toggleShuffle()
+                    if (turningOn) vm.reshuffleRest()
+                },
                 onVideo = {
                     nowPlaying = false
                     vm.playOfficialVideo(local.title, local.artist)

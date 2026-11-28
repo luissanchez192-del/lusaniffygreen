@@ -107,6 +107,9 @@ object OnlineMusic {
     private val audiusHosts = listOf("https://api.audius.co", "https://discoveryprovider.audius.co")
     private val gson = Gson()
 
+    // Último motivo por el que no se pudo obtener un audio (se muestra al usuario).
+    @Volatile var lastStreamError: String? = null
+
     // Instancias públicas de Piped (cambian con el tiempo: se prueban en orden hasta que una responde)
     // y de Invidious como respaldo.
     private val pipedHosts = listOf(
@@ -229,7 +232,7 @@ object OnlineMusic {
 
     // ---------------- Piped (audio original de YouTube, sin anuncios) ----------------
 
-    private fun videoTrack(id: String, title: String?, artist: String?, secs: Int, thumb: String?) = OnlineTrack(
+    internal fun videoTrack(id: String, title: String?, artist: String?, secs: Int, thumb: String?) = OnlineTrack(
         id = "piped:$id",
         provider = PIPED,
         title = title.orEmpty().ifBlank { "Sin título" },
@@ -277,13 +280,25 @@ object OnlineMusic {
         throw last ?: IOException("Piped no responde")
     }
 
-    private fun pipedSearch(query: String) = pipedSearchRaw(query)
+    // Primero se extrae directo de YouTube desde el teléfono; si falla, instancias de Piped/Invidious.
+    private fun pipedSearch(query: String): List<OnlineTrack> =
+        runCatching { Yt.searchSongs(query) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: pipedSearchRaw(query)
 
     private fun pipedTrending(genre: String?) =
-        pipedSearchRaw(if (genre.isNullOrBlank()) "música popular 2026" else genre)
+        pipedSearch(if (genre.isNullOrBlank()) "música popular 2026" else genre)
 
     // Pide a Piped (o a Invidious) el enlace directo del mejor audio AAC/M4A del video.
     private fun pipedStreamUrl(videoId: String): String {
+        val direct = runCatching { Yt.audioUrl(videoId) }
+        direct.getOrNull()?.let { lastStreamError = null; return it }
+        val result = runCatching { instanceStreamUrl(videoId) }
+        result.getOrNull()?.let { lastStreamError = null; return it }
+        val msg = "YouTube: ${direct.exceptionOrNull()?.message ?: "sin respuesta"} · Piped: ${result.exceptionOrNull()?.message ?: "sin respuesta"}"
+        lastStreamError = msg.take(160)
+        throw IOException(msg)
+    }
+
+    private fun instanceStreamUrl(videoId: String): String {
         var last: Exception? = null
         for (host in pipedHosts) {
             try {
@@ -332,6 +347,9 @@ object OnlineMusic {
 
     // Busca álbumes y listas de reproducción completas relacionadas con el texto.
     fun searchCollections(query: String): List<OnlineCollection> {
+        val albums = runCatching { Yt.collections(query, albums = true) }.getOrNull().orEmpty()
+        val lists = runCatching { Yt.collections(query, albums = false) }.getOrNull().orEmpty()
+        if (albums.isNotEmpty() || lists.isNotEmpty()) return albums.take(10) + lists.take(10)
         for (host in pipedHosts) {
             try {
                 val albums = pipedCollections(host, query, "music_albums", true)
@@ -370,6 +388,7 @@ object OnlineMusic {
 
     // Listas de reproducción (no álbumes) para las secciones del inicio: "Para entrenar", "Fiesta", etc.
     fun searchPlaylists(query: String): List<OnlineCollection> {
+        runCatching { Yt.collections(query, albums = false) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it.take(10) }
         for (host in pipedHosts) {
             try {
                 val l = pipedCollections(host, query, "music_playlists", false)
@@ -400,6 +419,7 @@ object OnlineMusic {
 
     // Canciones relacionadas con un video (lo que YouTube sugiere a continuación).
     fun relatedTo(videoId: String): List<OnlineTrack> {
+        runCatching { Yt.related(videoId) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         for (host in pipedHosts) {
             try {
                 val rel = gson.fromJson(get("$host/streams/$videoId"), PipedStreams::class.java)?.relatedStreams.orEmpty()
@@ -424,6 +444,7 @@ object OnlineMusic {
 
     // Todas las canciones del álbum o lista, en orden (se siguen las páginas hasta ~400 canciones).
     suspend fun collectionTracks(c: OnlineCollection): List<OnlineTrack> = withContext(Dispatchers.IO) {
+        runCatching { Yt.collectionTracks(c.id) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
         var last: Exception? = null
         for (host in pipedHosts) {
             try {

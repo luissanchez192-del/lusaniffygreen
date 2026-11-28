@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
@@ -538,17 +539,33 @@ private fun CollectionScreen(vm: MusicViewModel, local: LocalPlayback, onPlay: (
         }
         if (vm.collectionTracks.isNotEmpty()) {
             Row(
-                modifier = Modifier
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Neon)
-                    .clickable { onPlay(vm.collectionTracks, 0) }
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Reproducir todo", color = Color.Black, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Neon)
+                        .clickable { onPlay(vm.collectionTracks, 0) }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reproducir todo", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(PanelHigh)
+                        .clickable { onPlay(vm.collectionTracks.shuffled(), 0) }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Shuffle, contentDescription = null, tint = Neon)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Aleatorio", color = Color.White, fontWeight = FontWeight.Bold)
+                }
             }
         }
         when {
@@ -880,6 +897,7 @@ internal fun NowPlayingScreen(
     local: LocalPlayback,
     onCollapse: () -> Unit,
     onClose: () -> Unit,
+    onShuffle: () -> Unit,
     onVideo: () -> Unit
 ) {
     // El disco gira solo mientras suena y se detiene suavemente en pausa.
@@ -969,6 +987,14 @@ internal fun NowPlayingScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onShuffle, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Filled.Shuffle,
+                    contentDescription = if (local.shuffle) "Aleatorio activado" else "Aleatorio",
+                    tint = if (local.shuffle) Neon else Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
             IconButton(onClick = { local.previous() }, enabled = local.hasPrevious, modifier = Modifier.size(56.dp)) {
                 Icon(
                     Icons.Filled.SkipPrevious,

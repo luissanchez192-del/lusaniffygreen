@@ -486,13 +486,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     // Canciones de Piped que aún no tienen enlace de audio: se van sumando a la cola mientras suena.
     private var lazyRest: List<OnlineTrack> = emptyList()
     private var lazyAfterId: String? = null
-    private val chunk = 10
+    private val firstChunk = 3 // pocas al inicio para que empiece a sonar rápido
+    private val chunk = 8
     private val queuedIds = mutableSetOf<String>()
     private var autoplayFor: String? = null
 
     private suspend fun buildItems(queue: List<OnlineTrack>): List<MediaItem> {
+        val gate = Semaphore(4)
         val resolved = coroutineScope {
-            queue.map { t -> async { runCatching { OnlineMusic.resolveStream(t) }.getOrNull() } }.awaitAll()
+            queue.map { t -> async(Dispatchers.IO) { gate.withPermit { runCatching { OnlineMusic.resolveStream(t) }.getOrNull() } } }.awaitAll()
         }
         return queue.zip(resolved).mapNotNull { (t, url) ->
             if (url == null) return@mapNotNull null
@@ -520,18 +522,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             queuedIds.clear()
             // Con Piped cada enlace se pide al momento: se prepara un tramo y el resto se suma después.
             val lazy = list.getOrNull(start)?.provider == OnlineMusic.PIPED
-            val queue = if (lazy) list.drop(start).take(chunk) else list
+            val queue = if (lazy) list.drop(start).take(firstChunk) else list
             val items = buildItems(queue)
             queuedIds.addAll(items.map { it.mediaId })
             if (lazy && items.isNotEmpty()) {
                 lazyRest = list.drop(start + queue.size)
                 lazyAfterId = items.last().mediaId
             }
-            if (items.isEmpty()) null else items to (if (lazy) 0 else start).coerceIn(0, items.lastIndex)
+            if (items.isEmpty()) {
+                notice = "No se pudo obtener el audio (${OnlineMusic.lastStreamError ?: "sin respuesta"}). Intenta de nuevo."
+                null
+            } else items to (if (lazy) 0 else start).coerceIn(0, items.lastIndex)
         } catch (e: Exception) {
             notice = "No se pudo preparar la reproducción."
             null
         }
+    }
+
+    // Al activar el modo aleatorio también se revuelve lo que falta por cargar de la lista.
+    fun reshuffleRest() {
+        lazyRest = lazyRest.shuffled()
     }
 
     // Siguiente tramo de la lista (solo si la cola actual termina donde terminó el tramo anterior).

@@ -49,6 +49,16 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipeExtractor usa APIs de Java 8+ (java.time, etc.) que en Android 7 hay que "desazucarar".
+        isCoreLibraryDesugaringEnabled = true
+    }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*",
+                "META-INF/INDEX.LIST", "META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/**"
+            )
+        }
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures {
@@ -80,5 +90,9 @@ dependencies {
     implementation("androidx.media3:media3-cast:1.2.1")
     implementation("androidx.mediarouter:mediarouter:1.6.0")
     implementation("com.google.guava:guava:32.1.3-android")
+    // Extractor de YouTube que usa NewPipe: busca y saca el audio directo desde el teléfono,
+    // sin depender de servidores públicos (Piped/Invidious quedan solo como respaldo).
+    implementation("com.github.TeamNewPipe.NewPipeExtractor:extractor:v0.26.5")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
