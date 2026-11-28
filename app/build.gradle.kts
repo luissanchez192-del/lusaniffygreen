@@ -46,6 +46,16 @@ android {
         buildConfigField("String", "SUPABASE_URL", "\"https://ibrlwhyrialnhbhpzdra.supabase.co\"")
         buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_AJDpbVXLh65T7hWi4id96w_l2g_bLWa\"")
     }
+    // Llave fija para el APK de pruebas: así cada versión nueva se instala encima de la anterior
+    // sin desinstalar (se conservan permisos, historial y sesión).
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

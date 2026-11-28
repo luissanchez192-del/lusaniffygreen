@@ -163,7 +163,27 @@ private fun MainScaffold(vm: MusicViewModel) {
         onDispose { local.release() }
     }
     val notificationPermission =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                // Sin este permiso Android no muestra los controles en la pantalla de bloqueo ni la notificación.
+                Toast.makeText(context, "Activa las notificaciones de Sonify para ver los controles en la pantalla de bloqueo", Toast.LENGTH_LONG).show()
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        }
+    // Pide el permiso desde que se abre la app (Android 13+), no hasta la primera canción.
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     // Una canción de YouTube reemplaza a la música propia que estuviera sonando.
     LaunchedEffect(vm.current?.youtubeId) {
         if (vm.current != null) local.stop()
