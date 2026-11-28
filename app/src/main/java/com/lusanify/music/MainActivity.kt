@@ -81,7 +81,6 @@ import androidx.core.content.ContextCompat
 import androidx.mediarouter.app.MediaRouteButton
 import coil.compose.AsyncImage
 import com.google.android.gms.cast.framework.CastButtonFactory
-import com.google.android.gms.ads.MobileAds
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
@@ -114,9 +113,6 @@ private val categories = listOf(
 class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MobileAds.initialize(this)
-        // Solo al abrir la app desde cero, no al girar la pantalla.
-        if (savedInstanceState == null) AppOpenManager.loadAndShow(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -194,12 +190,6 @@ private fun MainScaffold(vm: MusicViewModel) {
         nowPlaying = false
     }
 
-    LaunchedEffect(Unit) { InterstitialManager.load(context) }
-    LaunchedEffect(vm.current?.youtubeId) {
-        if (vm.current != null) {
-            (context as? Activity)?.let { InterstitialManager.onSongStarted(it) }
-        }
-    }
     // Si se cierra el reproductor, la pantalla completa también se cierra.
     LaunchedEffect(vm.current == null) {
         if (vm.current == null) expanded = false
@@ -238,8 +228,6 @@ private fun MainScaffold(vm: MusicViewModel) {
             containerColor = Background,
             bottomBar = {
                 Column {
-                    // El banner solo aparece cuando no hay reproductor abierto, para no quitar espacio.
-                    if (vm.current == null && !local.active) BannerAd()
                     BottomNav(selected = tab, onSelect = { tab = it })
                 }
             }

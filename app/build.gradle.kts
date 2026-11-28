@@ -73,7 +73,6 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("io.coil-kt:coil-compose:2.5.0")
-    implementation("com.google.android.gms:play-services-ads:23.2.0")
     // Reproducción en segundo plano y Cast (Google Home / Chromecast) para "Mi música".
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.media3:media3-exoplayer:1.2.1")

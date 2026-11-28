@@ -45,14 +45,47 @@ private data class JamendoTrack(
     val audio: String? = null
 )
 
+private data class PipedSearch(val items: List<PipedItem>? = null)
+private data class PipedItem(
+    val url: String? = null,
+    val title: String? = null,
+    val thumbnail: String? = null,
+    val uploaderName: String? = null,
+    val duration: Long? = null
+)
+private data class PipedStreams(val audioStreams: List<PipedAudio>? = null)
+private data class PipedAudio(val url: String? = null, val mimeType: String? = null, val bitrate: Int? = null)
+
+private data class InvSearchItem(
+    val videoId: String? = null,
+    val title: String? = null,
+    val author: String? = null,
+    val lengthSeconds: Int? = null,
+    val type: String? = null
+)
+private data class InvVideo(val adaptiveFormats: List<InvFormat>? = null)
+private data class InvFormat(val url: String? = null, val type: String? = null, val bitrate: String? = null)
+
 // Proveedores principales: Audius (sin clave) y Jamendo (necesita JAMENDO_CLIENT_ID gratuito).
 object OnlineMusic {
     const val AUDIUS = "Audius"
     const val JAMENDO = "Jamendo"
+    const val PIPED = "Piped"
 
     private const val APP_NAME = "sonify"
     private val audiusHosts = listOf("https://api.audius.co", "https://discoveryprovider.audius.co")
     private val gson = Gson()
+
+    // Instancias públicas de Piped (cambian con el tiempo: se prueban en orden hasta que una responde)
+    // y de Invidious como respaldo.
+    private val pipedHosts = listOf(
+        "https://pipedapi.kavin.rocks",
+        "https://api.piped.private.coffee",
+        "https://pipedapi.adminforge.de",
+        "https://pipedapi.leptons.xyz",
+        "https://pipedapi.nosebs.ru"
+    )
+    private val invidiousHosts = listOf("https://inv.nadeko.net", "https://yewtu.be", "https://invidious.nerdvpn.de")
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -163,28 +196,115 @@ object OnlineMusic {
 
     private fun jamendoTrending() = jamendoCall(mapOf("order" to "popularity_week"))
 
+    // ---------------- Piped (audio original de YouTube, sin anuncios) ----------------
+
+    private fun videoTrack(id: String, title: String?, artist: String?, secs: Int, thumb: String?) = OnlineTrack(
+        id = "piped:$id",
+        provider = PIPED,
+        title = title.orEmpty().ifBlank { "Sin título" },
+        artist = (artist ?: "").removeSuffix(" - Topic").ifBlank { "Artista" },
+        artwork = thumb?.takeIf { it.isNotBlank() } ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+        streamUrl = id, // se convierte en enlace directo de audio al reproducir (resolveStream)
+        durationSec = secs
+    )
+
+    private fun pipedSearchRaw(query: String): List<OnlineTrack> {
+        var last: Exception? = null
+        for (host in pipedHosts) {
+            try {
+                val url = "$host/search".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", query)
+                    .addQueryParameter("filter", "music_songs")
+                    .build().toString()
+                val items = gson.fromJson(get(url), PipedSearch::class.java)?.items.orEmpty()
+                val tracks = items.mapNotNull { t ->
+                    val id = t.url?.substringAfter("v=", "")?.substringBefore("&").orEmpty()
+                    if (id.isBlank()) return@mapNotNull null
+                    if ((t.duration ?: 0L) <= 0L) return@mapNotNull null
+                    videoTrack(id, t.title, t.uploaderName, (t.duration ?: 0L).toInt(), t.thumbnail)
+                }
+                if (tracks.isNotEmpty()) return tracks.take(25)
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        // Respaldo: Invidious
+        for (host in invidiousHosts) {
+            try {
+                val url = "$host/api/v1/search".toHttpUrl().newBuilder()
+                    .addQueryParameter("q", query)
+                    .addQueryParameter("type", "video")
+                    .build().toString()
+                val arr = gson.fromJson(get(url), Array<InvSearchItem>::class.java).orEmpty()
+                val tracks = arr.filter { it.type == "video" && !it.videoId.isNullOrBlank() && (it.lengthSeconds ?: 0) > 0 }
+                    .map { videoTrack(it.videoId!!, it.title, it.author, it.lengthSeconds ?: 0, null) }
+                if (tracks.isNotEmpty()) return tracks.take(25)
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IOException("Piped no responde")
+    }
+
+    private fun pipedSearch(query: String) = pipedSearchRaw(query)
+
+    private fun pipedTrending(genre: String?) =
+        pipedSearchRaw(if (genre.isNullOrBlank()) "música popular 2026" else genre)
+
+    // Pide a Piped (o a Invidious) el enlace directo del mejor audio AAC/M4A del video.
+    private fun pipedStreamUrl(videoId: String): String {
+        var last: Exception? = null
+        for (host in pipedHosts) {
+            try {
+                val streams = gson.fromJson(get("$host/streams/$videoId"), PipedStreams::class.java)?.audioStreams.orEmpty()
+                val best = streams.filter { !it.url.isNullOrBlank() }
+                    .sortedWith(compareByDescending<PipedAudio> { it.mimeType?.contains("mp4") == true }.thenByDescending { it.bitrate ?: 0 })
+                    .firstOrNull()
+                if (best?.url != null) return best.url
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        for (host in invidiousHosts) {
+            try {
+                val formats = gson.fromJson(get("$host/api/v1/videos/$videoId?local=true"), InvVideo::class.java)?.adaptiveFormats.orEmpty()
+                val best = formats.filter { it.type?.startsWith("audio/mp4") == true && !it.url.isNullOrBlank() }
+                    .maxByOrNull { it.bitrate?.toIntOrNull() ?: 0 }
+                if (best?.url != null) return best.url
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IOException("sin audio")
+    }
+
     // ---------------- API pública ----------------
 
-    // Ejecuta Audius y Jamendo a la vez; si uno falla se muestran los resultados del otro.
+    // Ejecuta Piped, Audius y Jamendo a la vez; si alguno falla se muestran los resultados de los demás.
     private suspend fun both(
         audius: () -> List<OnlineTrack>,
-        jamendo: () -> List<OnlineTrack>
+        jamendo: () -> List<OnlineTrack>,
+        piped: () -> List<OnlineTrack>
     ): List<OnlineTrack> = coroutineScope {
+        val p = async(Dispatchers.IO) { runCatching(piped) }
         val a = async(Dispatchers.IO) { runCatching(audius) }
         val j = async(Dispatchers.IO) { runCatching(jamendo) }
+        val rp = p.await()
         val ra = a.await()
         val rj = j.await()
-        // Solo es error si Audius falló y Jamendo no aportó nada. Se explica el motivo de cada uno.
-        if (ra.isFailure && rj.getOrNull().isNullOrEmpty()) {
-            val audiusMsg = ra.exceptionOrNull()?.message ?: "sin respuesta"
+        val all = listOf(rp, ra, rj).flatMap { it.getOrNull().orEmpty() }
+        if (all.isEmpty()) {
+            val pipedMsg = rp.exceptionOrNull()?.message ?: "sin resultados"
+            val audiusMsg = ra.exceptionOrNull()?.message ?: "sin resultados"
             val jamendoMsg = when {
                 !jamendoEnabled -> "sin clave"
                 rj.isFailure -> rj.exceptionOrNull()?.message ?: "sin respuesta"
                 else -> "sin resultados"
             }
-            throw IOException("Audius: $audiusMsg · Jamendo: $jamendoMsg")
+            throw IOException("Piped: $pipedMsg · Audius: $audiusMsg · Jamendo: $jamendoMsg")
         }
-        interleave(ra.getOrNull().orEmpty(), rj.getOrNull().orEmpty())
+        // Piped (música original) va primero y se intercala con los otros catálogos.
+        interleave(rp.getOrNull().orEmpty(), interleave(ra.getOrNull().orEmpty(), rj.getOrNull().orEmpty()))
     }
 
     private fun interleave(a: List<OnlineTrack>, b: List<OnlineTrack>): List<OnlineTrack> {
@@ -199,14 +319,15 @@ object OnlineMusic {
     }
 
     suspend fun search(query: String): List<OnlineTrack> =
-        both({ audiusSearch(query) }, { jamendoSearch(query) })
+        both({ audiusSearch(query) }, { jamendoSearch(query) }, { pipedSearch(query) })
 
     suspend fun trending(genre: String? = null): List<OnlineTrack> =
-        both({ audiusTrending(genre) }, { if (genre.isNullOrBlank()) jamendoTrending() else jamendoSearch(genre) })
+        both({ audiusTrending(genre) }, { if (genre.isNullOrBlank()) jamendoTrending() else jamendoSearch(genre) }, { pipedTrending(genre) })
 
     // Audius responde con una redirección al servidor real del audio. Se resuelve aquí para que
     // Cast (la bocina) reciba un enlace directo y no tenga que seguir redirecciones.
     suspend fun resolveStream(track: OnlineTrack): String = withContext(Dispatchers.IO) {
+        if (track.provider == PIPED) return@withContext pipedStreamUrl(track.streamUrl)
         if (track.provider != AUDIUS) return@withContext track.streamUrl
         try {
             val request = Request.Builder().url(track.streamUrl).header("Range", "bytes=0-0").build()

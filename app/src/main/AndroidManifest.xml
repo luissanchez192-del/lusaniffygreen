@@ -14,10 +14,6 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Lusanify">
-        <!-- ID de aplicación de PRUEBA de Google. Cámbialo por el tuyo de AdMob antes de publicar. -->
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713" />
 
         <!-- Cast: receptor genérico de Google, sirve para audio en bocinas Google Home / Nest. -->
         <meta-data

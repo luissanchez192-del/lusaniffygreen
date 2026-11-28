@@ -841,7 +841,7 @@ internal fun NowPlayingScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (local.source == OnlineMusic.AUDIUS || local.source == OnlineMusic.JAMENDO) {
+            if (local.source == OnlineMusic.AUDIUS || local.source == OnlineMusic.JAMENDO || local.source == OnlineMusic.PIPED) {
                 Row(
                     modifier = Modifier
                         .weight(1f)

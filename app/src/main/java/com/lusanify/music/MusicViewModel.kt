@@ -352,8 +352,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     // Convierte canciones en línea en una cola para el reproductor en segundo plano.
     suspend fun prepareOnline(list: List<OnlineTrack>, start: Int): Pair<List<MediaItem>, Int>? {
         return try {
-            val urls = coroutineScope { list.map { t -> async { OnlineMusic.resolveStream(t) } }.awaitAll() }
-            val items = list.mapIndexed { i, t ->
+            // Con Piped cada enlace se pide al momento, así que solo se prepara una ventana corta de la cola.
+            val queue = if (list.getOrNull(start)?.provider == OnlineMusic.PIPED) list.drop(start).take(8) else list
+            val first = if (queue.size != list.size) 0 else start
+            val resolved = coroutineScope {
+                queue.map { t -> async { runCatching { OnlineMusic.resolveStream(t) }.getOrNull() } }.awaitAll()
+            }
+            val playable = queue.zip(resolved).mapNotNull { (t, u) -> if (u == null) null else t to u }
+            val items = playable.map { (t, url) ->
                 val meta = MediaMetadata.Builder()
                     .setTitle(t.title)
                     .setArtist(t.artist)
@@ -361,13 +367,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 if (t.artwork.isNotBlank()) meta.setArtworkUri(Uri.parse(t.artwork))
                 MediaItem.Builder()
                     .setMediaId(t.id)
-                    .setUri(urls[i])
+                    .setUri(url)
                     // Cast necesita saber el tipo de archivo.
-                    .setMimeType("audio/mpeg")
+                    .setMimeType(if (t.provider == OnlineMusic.PIPED) "audio/mp4" else "audio/mpeg")
                     .setMediaMetadata(meta.build())
                     .build()
             }
-            if (items.isEmpty()) null else items to start.coerceIn(0, items.lastIndex)
+            if (items.isEmpty()) null else items to first.coerceIn(0, items.lastIndex)
         } catch (e: Exception) {
             notice = "No se pudo preparar la reproducción."
             null
