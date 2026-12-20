@@ -233,6 +233,31 @@ object OnlineMusic {
 
     private fun jamendoTrending() = jamendoCall(mapOf("order" to "popularity_week"))
 
+    // ---------------- Favoritos de canciones en línea ----------------
+
+    // Los favoritos se guardan como Song; las de Audius/Jamendo/Piped llevan su prefijo en el id.
+    fun isOnlineId(id: String) = id.startsWith("audius:") || id.startsWith("jamendo:") || id.startsWith("piped:")
+
+    fun songFor(track: OnlineTrack) = Song(track.id, track.title, track.artist, track.artwork)
+
+    // Reconstruye la canción en línea a partir del favorito guardado (el enlace de audio se resuelve al sonar).
+    fun trackFor(song: Song): OnlineTrack? {
+        val id = song.youtubeId
+        return when {
+            id.startsWith("audius:") -> OnlineTrack(
+                id, AUDIUS, song.title, song.artist, song.thumbnail,
+                audiusUrl(audiusHosts.first(), "/v1/tracks/${id.removePrefix("audius:")}/stream", emptyMap()), 0
+            )
+            id.startsWith("jamendo:") -> OnlineTrack(
+                id, JAMENDO, song.title, song.artist, song.thumbnail, "jamendo-id:${id.removePrefix("jamendo:")}", 0
+            )
+            id.startsWith("piped:") -> OnlineTrack(
+                id, PIPED, song.title, song.artist, song.thumbnail, id.removePrefix("piped:"), 0
+            )
+            else -> null
+        }
+    }
+
     // ---------------- Piped (audio original de YouTube, sin anuncios) ----------------
 
     internal fun videoTrack(id: String, title: String?, artist: String?, secs: Int, thumb: String?) = OnlineTrack(
@@ -559,6 +584,15 @@ object OnlineMusic {
     // Cast (la bocina) reciba un enlace directo y no tenga que seguir redirecciones.
     suspend fun resolveStream(track: OnlineTrack): String = withContext(Dispatchers.IO) {
         if (track.provider == PIPED) return@withContext pipedStreamUrl(track.streamUrl)
+        // Favorito de Jamendo guardado solo con su id: se pide el enlace de audio al reproducir.
+        if (track.provider == JAMENDO && !track.streamUrl.startsWith("http")) {
+            return@withContext try {
+                jamendoCall(mapOf("id" to track.streamUrl.removePrefix("jamendo-id:"))).firstOrNull()?.streamUrl
+                    ?: track.streamUrl
+            } catch (e: Exception) {
+                track.streamUrl
+            }
+        }
         if (track.provider != AUDIUS) return@withContext track.streamUrl
         try {
             val request = Request.Builder().url(track.streamUrl).header("Range", "bytes=0-0").build()

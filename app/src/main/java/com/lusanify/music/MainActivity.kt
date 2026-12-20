@@ -304,7 +304,7 @@ private fun MainScaffold(vm: MusicViewModel) {
                         onPlay = playOnline,
                         onGenre = pickGenre
                     ) { SearchScreen(vm, pickCategory, onAdd) }
-                    2 -> LibraryScreen(vm, onAdd, local, playTracks)
+                    2 -> LibraryScreen(vm, onAdd, local, playTracks, playOnline)
                     else -> FeedScreen(vm, onAdd)
                 }
             }
@@ -366,6 +366,12 @@ private fun MainScaffold(vm: MusicViewModel) {
                 onVideo = {
                     nowPlaying = false
                     vm.playOfficialVideo(local.title, local.artist)
+                },
+                favorite = local.mediaId?.let { id ->
+                    OnlineMusic.isOnlineId(id) && vm.isFavorite(Song(id, local.title, local.artist, local.artwork))
+                } ?: false,
+                onFavorite = local.mediaId?.takeIf { OnlineMusic.isOnlineId(it) }?.let { id ->
+                    { vm.toggleFavorite(Song(id, local.title, local.artist, local.artwork)) }
                 }
             )
         }
@@ -967,7 +973,8 @@ private fun LibraryScreen(
     vm: MusicViewModel,
     onAdd: (Song) -> Unit,
     local: LocalPlayback,
-    playTracks: (List<Track>, Int) -> Unit
+    playTracks: (List<Track>, Int) -> Unit,
+    playOnline: (List<OnlineTrack>, Int) -> Unit
 ) {
     var showFavorites by remember { mutableStateOf(false) }
     var showMyMusic by remember { mutableStateOf(false) }
@@ -977,7 +984,7 @@ private fun LibraryScreen(
 
     when {
         openPlaylist != null -> PlaylistScreen(vm, openPlaylist, onAdd)
-        showFavorites -> FavoritesScreen(vm, onAdd) { showFavorites = false }
+        showFavorites -> FavoritesScreen(vm, onAdd, playOnline) { showFavorites = false }
         showMyMusic -> MyMusicScreen(vm, local, playTracks) { showMyMusic = false }
         else -> Column(modifier = Modifier.fillMaxSize()) {
             ScreenTitle("Tu biblioteca")
@@ -1285,14 +1292,34 @@ private fun DetailHeader(title: String, subtitle: String, onBack: () -> Unit, on
 }
 
 @Composable
-private fun FavoritesScreen(vm: MusicViewModel, onAdd: (Song) -> Unit, onBack: () -> Unit) {
+private fun FavoritesScreen(
+    vm: MusicViewModel,
+    onAdd: (Song) -> Unit,
+    playOnline: (List<OnlineTrack>, Int) -> Unit,
+    onBack: () -> Unit
+) {
     BackHandler(enabled = true) { onBack() }
+    // Las canciones en línea (Audius/Jamendo/YouTube sin anuncios) suenan en el reproductor propio;
+    // las de YouTube clásicas, en el reproductor de video. Cada tipo se reproduce como su propia cola.
+    val playFavorite: (List<Song>, Int) -> Unit = { list, position ->
+        val chosen = list.getOrNull(position)
+        if (chosen != null) {
+            if (OnlineMusic.isOnlineId(chosen.youtubeId)) {
+                val online = list.filter { OnlineMusic.isOnlineId(it.youtubeId) }
+                val tracks = online.mapNotNull { OnlineMusic.trackFor(it) }
+                playOnline(tracks, tracks.indexOfFirst { it.id == chosen.youtubeId }.coerceAtLeast(0))
+            } else {
+                val yt = list.filterNot { OnlineMusic.isOnlineId(it.youtubeId) }
+                vm.play(yt, yt.indexOfFirst { it.youtubeId == chosen.youtubeId }.coerceAtLeast(0))
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         DetailHeader(
             title = "Canciones que te gustan",
             subtitle = "${vm.favorites.size} canciones",
             onBack = onBack,
-            onPlay = { if (vm.favorites.isNotEmpty()) vm.play(vm.favorites, 0) }
+            onPlay = { if (vm.favorites.isNotEmpty()) playFavorite(vm.favorites, 0) }
         )
         if (vm.favorites.isEmpty()) {
             Text(
@@ -1301,7 +1328,7 @@ private fun FavoritesScreen(vm: MusicViewModel, onAdd: (Song) -> Unit, onBack: (
                 modifier = Modifier.padding(16.dp)
             )
         } else {
-            SongList(vm, vm.favorites, onAdd)
+            SongList(vm, vm.favorites, onAdd, onPlay = playFavorite)
         }
     }
 }
@@ -1401,7 +1428,8 @@ private fun SongList(
     vm: MusicViewModel,
     songs: List<Song>,
     onAdd: (Song) -> Unit,
-    onRemove: ((Song) -> Unit)? = null
+    onRemove: ((Song) -> Unit)? = null,
+    onPlay: ((List<Song>, Int) -> Unit)? = null
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         itemsIndexed(songs, key = { _, song -> song.youtubeId }) { position, song ->
@@ -1409,7 +1437,7 @@ private fun SongList(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { vm.play(songs, position) }
+                    .clickable { if (onPlay != null) onPlay(songs, position) else vm.play(songs, position) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

@@ -34,6 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -584,6 +586,8 @@ private fun CollectionScreen(vm: MusicViewModel, local: LocalPlayback, onPlay: (
                         track = track,
                         active = local.mediaId == track.id,
                         playing = local.playing,
+                        favorite = vm.isFavorite(OnlineMusic.songFor(track)),
+                        onFavorite = { vm.toggleFavorite(OnlineMusic.songFor(track)) },
                         onClick = { onPlay(vm.collectionTracks, position) },
                         onVideo = { vm.playOfficialVideo(track.title, track.artist) }
                     )
@@ -712,6 +716,8 @@ private fun MusicSearch(
                         track = track,
                         active = local.mediaId == track.id,
                         playing = local.playing,
+                        favorite = vm.isFavorite(OnlineMusic.songFor(track)),
+                        onFavorite = { vm.toggleFavorite(OnlineMusic.songFor(track)) },
                         onClick = { onPlay(vm.onlineResults, position) },
                         onVideo = { vm.playOfficialVideo(track.title, track.artist) }
                     )
@@ -740,6 +746,8 @@ private fun OnlineRow(
     track: OnlineTrack,
     active: Boolean,
     playing: Boolean,
+    favorite: Boolean,
+    onFavorite: () -> Unit,
     onClick: () -> Unit,
     onVideo: () -> Unit
 ) {
@@ -776,6 +784,13 @@ private fun OnlineRow(
             Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = Neon)
         } else if (track.durationSec > 0) {
             Text(clock(track.durationSec * 1000L), color = Color.Gray, fontSize = 12.sp)
+        }
+        IconButton(onClick = onFavorite) {
+            Icon(
+                imageVector = if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                contentDescription = if (favorite) "Quitar de favoritos" else "Agregar a favoritos",
+                tint = if (favorite) Neon else Color.Gray
+            )
         }
         IconButton(onClick = onVideo) {
             Icon(Icons.Filled.OndemandVideo, contentDescription = "Ver video oficial", tint = Color.Gray)
@@ -902,7 +917,9 @@ internal fun NowPlayingScreen(
     onAlbum: () -> Unit,
     onArtist: () -> Unit,
     onShuffle: () -> Unit,
-    onVideo: () -> Unit
+    onVideo: () -> Unit,
+    favorite: Boolean,
+    onFavorite: (() -> Unit)?
 ) {
     // El disco gira solo mientras suena y se detiene suavemente en pausa.
     var angle by remember { mutableFloatStateOf(0f) }
@@ -945,15 +962,27 @@ internal fun NowPlayingScreen(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f)
         )
         Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            local.title,
-            color = Color.White,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                local.title,
+                color = Color.White,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (onFavorite != null) {
+                IconButton(onClick = onFavorite) {
+                    Icon(
+                        imageVector = if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (favorite) "Quitar de favoritos" else "Agregar a favoritos",
+                        tint = if (favorite) Neon else Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+        }
         Text(
             if (local.casting) "Sonando en tu bocina" else local.artist,
             color = if (local.casting) Neon else Color.LightGray,
