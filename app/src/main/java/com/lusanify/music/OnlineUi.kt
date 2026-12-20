@@ -346,6 +346,58 @@ internal fun DiscoverHome(
             }
         }
 
+        // --- TOP 10 DE LA SEMANA (lo más tocado) ---
+        if (vm.hot.size >= 3) {
+            item(key = "top_title") { SectionHeader("Top 10 de la semana") }
+            itemsIndexed(vm.hot.take(10), key = { _, t -> "top_${t.id}" }) { position, track ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onPlay(vm.hot.take(10), position) }
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${position + 1}",
+                        color = if (position < 3) Neon else Color.Gray,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.width(36.dp)
+                    )
+                    Art(track.artwork, Modifier.size(52.dp), RoundedCornerShape(8.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val song = OnlineMusic.songFor(track)
+                    val liked = vm.isFavorite(song)
+                    IconButton(onClick = { vm.toggleFavorite(song) }) {
+                        Icon(
+                            imageVector = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (liked) "Quitar de favoritos" else "Agregar a favoritos",
+                            tint = if (liked) Neon else Color.Gray
+                        )
+                    }
+                }
+            }
+            item(key = "top_play") {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Neon)
+                        .clickable { onPlay(vm.hot.take(10), 0) }
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reproducir el Top 10", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         // --- LISTAS DE REPRODUCCIÓN DE TODO TIPO ---
         vm.shelves.forEach { shelf ->
             val lists = vm.shelfData[shelf.title]
@@ -591,6 +643,17 @@ private fun CollectionScreen(vm: MusicViewModel, local: LocalPlayback, onPlay: (
                         onClick = { onPlay(vm.collectionTracks, position) },
                         onVideo = { vm.playOfficialVideo(track.title, track.artist) }
                     )
+                }
+                if (vm.similarCollections.isNotEmpty()) {
+                    item(key = "similar_title") { SectionHeader("Más recopilaciones de este estilo") }
+                    item(key = "similar_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(vm.similarCollections, key = { it.id }) { sc -> CollectionCard(sc) { vm.showCollection(sc) } }
+                        }
+                    }
                 }
             }
         }

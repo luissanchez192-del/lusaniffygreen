@@ -358,11 +358,21 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         onlineError = null
     }
 
+    // Otras recopilaciones del mismo estilo que la lista abierta.
+    var similarCollections by mutableStateOf<List<OnlineCollection>>(emptyList())
+        private set
+
     fun showCollection(c: OnlineCollection) {
         openCollection = c
         collectionTracks = emptyList()
         collectionError = null
         collectionLoading = true
+        similarCollections = emptyList()
+        viewModelScope.launch {
+            val query = c.title.replace(Regex("[\\[\\](){}|]"), " ").trim().take(60)
+            val found = withContext(Dispatchers.IO) { runCatching { OnlineMusic.searchPlaylists(query) }.getOrDefault(emptyList()) }
+            if (openCollection?.id == c.id) similarCollections = found.filter { it.id != c.id }
+        }
         viewModelScope.launch {
             try {
                 val list = OnlineMusic.collectionTracks(c)
@@ -376,6 +386,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeCollection() {
+        similarCollections = emptyList()
         openCollection = null
         collectionTracks = emptyList()
         collectionError = null
@@ -400,6 +411,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Listas por tipo, historial y sugerencias (como YouTube) ----------
 
     val shelves = listOf(
+        // Listas de éxitos / lo más tocado
+        Shelf("Listas de éxitos", "top 50 éxitos globales"),
+        Shelf("Top México", "top 50 méxico éxitos"),
+        Shelf("Lo más escuchado en español", "los más escuchados en español"),
+        Shelf("Top reguetón", "top reggaeton éxitos"),
+        Shelf("Top pop", "top pop hits"),
         Shelf("Éxitos del momento", "éxitos del momento mix"),
         Shelf("Para entrenar", "música para entrenar gym"),
         Shelf("Fiesta y perreo", "fiesta reggaeton perreo mix"),
@@ -409,7 +426,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         Shelf("Rock y clásicos", "rock en español clásicos"),
         Shelf("Hip hop y rap", "hip hop rap mix"),
         Shelf("Años 80 y 90", "éxitos 80s 90s en español"),
-        Shelf("Para dormir", "música tranquila para dormir")
+        Shelf("Para dormir", "música tranquila para dormir"),
+        // Recopilaciones del mismo estilo
+        Shelf("Recopilaciones de reguetón", "reggaeton recopilación lo mejor"),
+        Shelf("Recopilaciones de pop", "pop recopilación grandes éxitos"),
+        Shelf("Recopilaciones de rock", "rock recopilación grandes éxitos"),
+        Shelf("Recopilaciones de cumbia y banda", "cumbia banda recopilación grandes éxitos"),
+        Shelf("Recopilaciones electrónicas", "electronic dance recopilación mix"),
+        Shelf("Recopilaciones de baladas", "baladas recopilación grandes éxitos")
     )
     var shelfData by mutableStateOf<Map<String, List<OnlineCollection>>>(emptyMap())
         private set
